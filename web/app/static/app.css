@@ -76,6 +76,11 @@
 
   --dur: 160ms;
   --ease: ease-out;
+  --t-fast: 140ms;
+  --t-med: 320ms;
+  --t-slow: 480ms;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 *,
@@ -595,6 +600,9 @@ a:hover {
   top: 6%;
   height: 2px;
   background: linear-gradient(90deg, transparent, var(--data), transparent);
+}
+
+.demo__doc.is-scanning::after {
   animation: scan-sweep 2.6s ease-in-out 0.4s 1 both;
 }
 
@@ -2175,5 +2183,270 @@ a:hover {
 
   .demo__doc::after {
     display: none;
+  }
+}
+
+/* Delight pass (docs/web-delight-plan.md). Motion budget: entrance, scroll,
+   hover. Animations move transform/opacity only; the reduced-motion block
+   above stops all of it, and the scroll reveals additionally require
+   animation-timeline support so unsupported browsers get the static page. */
+
+.hero {
+  position: relative;
+}
+
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(52% 60% at 76% 38%, rgb(242 255 85 / 7%), transparent 72%),
+    linear-gradient(rgb(243 246 251 / 3%) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(243 246 251 / 3%) 1px, transparent 1px);
+  background-size: auto, 36px 36px, 36px 36px;
+  pointer-events: none;
+}
+
+.hero__grid {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes reveal-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes key-wipe {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 -2px 0 0);
+  }
+}
+
+@keyframes fill-grow {
+  from {
+    width: 0;
+  }
+}
+
+@keyframes bar-rise {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero__copy > * {
+    animation: rise-in var(--t-slow) var(--ease-out-expo) both;
+  }
+
+  .hero__copy > *:nth-child(1) {
+    animation-delay: 60ms;
+  }
+
+  .hero__copy > *:nth-child(2) {
+    animation-delay: 140ms;
+  }
+
+  .hero__copy > *:nth-child(3) {
+    animation-delay: 220ms;
+  }
+
+  .hero__copy > *:nth-child(4) {
+    animation-delay: 300ms;
+  }
+
+  .demo {
+    animation: rise-in 640ms var(--ease-out-expo) 280ms both;
+  }
+
+  .key-value {
+    animation: key-wipe 720ms var(--ease-out-expo) 100ms both;
+  }
+
+  .usage-progress__fill {
+    animation: fill-grow 900ms var(--ease-out-expo) both;
+  }
+
+  .usage-chart .bar {
+    transform-box: fill-box;
+    transform-origin: bottom;
+    animation: bar-rise 520ms var(--ease-out-expo) both;
+    animation-delay: calc(var(--i, 0) * 18ms);
+  }
+
+  @supports (animation-timeline: view()) {
+    .landing-page .section-head,
+    .landing-page .ledger__row,
+    .landing-page .timeline__step,
+    .landing-page .faq__list > details,
+    .landing-page .price-card {
+      animation: reveal-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 4% cover 24%;
+    }
+  }
+}
+
+.button--primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgb(242 255 85 / 30%);
+}
+
+.button--primary:active {
+  transform: translateY(0);
+  transition-duration: 70ms;
+}
+
+.button--on-dark:hover {
+  transform: translateY(-1px);
+}
+
+.nav-menu a {
+  background-image: linear-gradient(var(--flash), var(--flash));
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+  background-size: 0 2px;
+  transition: color var(--dur) var(--ease), background-size 240ms var(--ease-out-expo);
+}
+
+.nav-menu a:hover {
+  background-size: 100% 2px;
+}
+
+.nav-menu a[aria-current="page"]:hover {
+  background-size: 0 2px;
+}
+
+.faq__list summary {
+  transition: color var(--dur) var(--ease);
+}
+
+.faq__list summary:hover {
+  color: var(--accent);
+}
+
+.ledger__fields {
+  transition: border-color var(--t-med) var(--ease-out-expo);
+}
+
+.ledger__row:hover .ledger__fields {
+  border-color: var(--border-strong);
+}
+
+.price-card {
+  transition: transform var(--t-med) var(--ease-out-expo),
+    border-color var(--dur) var(--ease), box-shadow var(--t-med) var(--ease-out-expo);
+}
+
+.price-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: 0 12px 32px rgb(16 24 40 / 8%);
+}
+
+.plan-card {
+  transition: transform var(--t-med) var(--ease-out-expo),
+    border-color var(--dur) var(--ease), box-shadow var(--t-med) var(--ease-out-expo);
+}
+
+.plan-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: 0 12px 32px rgb(16 24 40 / 8%);
+}
+
+.button[data-copied="true"] {
+  border-color: var(--success);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.demo__line {
+  transition: opacity 260ms var(--ease);
+}
+
+.demo.is-syncing .demo__line {
+  opacity: 0.28;
+}
+
+.demo.is-syncing .demo__line.is-lit {
+  opacity: 1;
+}
+
+.demo__hit path {
+  transition: stroke 260ms var(--ease), opacity 260ms var(--ease),
+    stroke-width 260ms var(--ease), filter 260ms var(--ease);
+}
+
+.demo.is-syncing .demo__hit path {
+  stroke: var(--muted-dark);
+  opacity: 0.35;
+}
+
+.demo.is-syncing .demo__hit path.is-lit,
+.demo__hit path.is-lit {
+  stroke: var(--data-on-light);
+  opacity: 1;
+  filter: drop-shadow(0 0 6px rgb(86 210 190 / 55%));
+}
+
+.demo.is-syncing .demo__hit path.is-hot,
+.demo__hit path.is-hot {
+  stroke: var(--data-on-light);
+  stroke-width: 2.5;
+  opacity: 1;
+  filter: drop-shadow(0 0 8px rgb(86 210 190 / 80%));
+}
+
+.demo__doc {
+  transform: perspective(900px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transition: transform 500ms var(--ease-spring);
+}
+
+@media print {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+
+  ::view-transition-old(root) {
+    animation-duration: 200ms;
+  }
+
+  ::view-transition-new(root) {
+    animation-duration: 280ms;
+    animation-timing-function: var(--ease-out-expo);
   }
 }

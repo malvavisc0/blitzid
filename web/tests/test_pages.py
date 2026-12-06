@@ -55,7 +55,7 @@ def test_landing_renders(client: TestClient) -> None:
     assert '<section class="retention-panel" aria-labelledby="retention-title">' in (
         response.text
     )
-    assert "Self-hosted job lifecycle" in response.text
+    assert "What gets stored" in response.text
     assert 'id="faq"' in response.text
     assert '<ol class="retention">' in response.text
     assert (

@@ -44,16 +44,19 @@
                 <div class="demo__doc">
                   <img src="/static/passport-specimen.webp" width="615" height="418" alt="ICAO specimen passport for Anna Maria Eriksson, document number L898902C3" />
                   <svg class="demo__hit" viewBox="0 0 615 418" aria-hidden="true">
-                    <path d="M22 363V356H39 M119 356H136V363 M136 372V379H119 M39 379H22V372" vector-effect="non-scaling-stroke" />
+                    <path data-field="document_number" data-at="0.19" d="M452 74V62H464 M540 62H552V74 M552 86V98H540 M464 98H452V86" vector-effect="non-scaling-stroke" />
+                    <path data-field="name" data-at="0.27" d="M202 108V96H214 M385 96H397V108 M397 118V130H385 M214 130H202V118" vector-effect="non-scaling-stroke" />
+                    <path data-field="expiry_date" data-at="0.72" d="M202 296V284H214 M315 284H327V296 M327 308V320H315 M214 320H202V308" vector-effect="non-scaling-stroke" />
+                    <path data-field="mrz" data-at="0.88" d="M22 363V356H39 M119 356H136V363 M136 372V379H119 M39 379H22V372" vector-effect="non-scaling-stroke" />
                   </svg>
                 </div>
                 <div class="demo__json">
                   <p>mrz.record</p>
                   <pre class="demo__out">{
-  <span class="tok-key">"document_number"</span>: <span class="demo__match">"L898902C3"</span>,
-  <span class="tok-key">"expiry_date"</span>: <span class="tok-str">"120415"</span>,
-  <span class="tok-key">"surname"</span>: <span class="tok-str">"ERIKSSON"</span>,
-  <span class="tok-key">"given_names"</span>: <span class="tok-str">"ANNA MARIA"</span>
+<span class="demo__line" data-field="document_number" data-at="0.19">  <span class="tok-key">"document_number"</span>: <span class="demo__match">"L898902C3"</span>,</span>
+<span class="demo__line" data-field="expiry_date" data-at="0.72">  <span class="tok-key">"expiry_date"</span>: <span class="tok-str">"120415"</span>,</span>
+<span class="demo__line" data-field="name" data-at="0.27">  <span class="tok-key">"surname"</span>: <span class="tok-str">"ERIKSSON"</span>,</span>
+<span class="demo__line" data-field="name" data-at="0.27">  <span class="tok-key">"given_names"</span>: <span class="tok-str">"ANNA MARIA"</span></span>
 }</pre>
                 </div>
               </div>
@@ -178,7 +181,7 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
       <section class="section section--soft" id="developers" aria-labelledby="developers-title">
         <div class="container">
           <div class="section-head">
-            <h2 id="developers-title">Three calls</h2>
+            <h2 id="developers-title">Three HTTP calls</h2>
             <p>
               Submit one image or PDF, poll from your backend, save the first
               finished response. No SDK required.
@@ -313,7 +316,7 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
             </div>
 
             <section class="retention-panel" aria-labelledby="retention-title">
-              <h3 id="retention-title">Self-hosted job lifecycle</h3>
+              <h3 id="retention-title">What gets stored</h3>
               <ol class="retention">
                 <li>
                   <h4>Queue in memory</h4>
@@ -467,7 +470,7 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
         <div class="container final-cta__inner">
           <div>
             <h2 id="cta-title">Try the BlitzID API</h2>
-            <p>POST /api/analyze → poll → JSON. Self-host or use the hosted key.</p>
+            <p>POST /api/analyze &rarr; poll &rarr; JSON. Self-host free or use the hosted API.</p>
           </div>
           <div class="actions">
             <a class="button button--primary button--lg" href="https://github.com/malvavisc0/blitzid/blob/HEAD/docs/integration.md#run-the-stack">Run it locally</a>

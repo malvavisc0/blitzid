@@ -57,7 +57,7 @@
             <svg class="usage-chart" viewBox="0 0 {{ usage_series | length }} 40" preserveAspectRatio="none" role="img" aria-label="Daily requests this month">
               {% set peak = usage_series | max %}
               {% for count in usage_series %}
-              <rect class="bar" x="{{ loop.index0 + 0.15 }}" y="{{ 40 - (count * 40 / peak) }}" width="0.7" height="{{ count * 40 / peak }}"><title>Day {{ loop.index }}: {{ count }} requests</title></rect>
+              <rect class="bar" style="--i: {{ loop.index0 }}" x="{{ loop.index0 + 0.15 }}" y="{{ 40 - (count * 40 / peak) }}" width="0.7" height="{{ count * 40 / peak }}"><title>Day {{ loop.index }}: {{ count }} requests</title></rect>
               {% endfor %}
               <line class="base" x1="0" y1="39.5" x2="{{ usage_series | length }}" y2="39.5"></line>
             </svg>

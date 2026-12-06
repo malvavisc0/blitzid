@@ -55,6 +55,7 @@ document.querySelectorAll("[data-copy]").forEach((button) => {
         if (!copied) throw new Error("Clipboard unavailable");
       }
       button.textContent = "Copied";
+      button.setAttribute("data-copied", "true");
     } catch {
       button.textContent = "Failed";
     }
@@ -62,6 +63,7 @@ document.querySelectorAll("[data-copy]").forEach((button) => {
     window.clearTimeout(reset);
     reset = window.setTimeout(() => {
       button.textContent = original;
+      button.removeAttribute("data-copied");
     }, 1500);
   });
 
@@ -77,3 +79,60 @@ if (header) {
 
 const year = document.querySelector("[data-year]");
 if (year) year.textContent = String(new Date().getFullYear());
+
+// Hero scan: light each JSON line as the sweep passes its field on the card,
+// then the MRZ brackets; pause and repeat. Skipped under reduced motion, where
+// the static page already shows everything.
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const demo = document.querySelector(".demo");
+const demoDoc = document.querySelector(".demo__doc");
+if (demo && demoDoc && !reduceMotion.matches) {
+  const SCAN_START_MS = 400;
+  const SCAN_MS = 2600;
+  const HOLD_MS = 3200;
+  const lines = [...demo.querySelectorAll(".demo__line")];
+  const marks = [...demo.querySelectorAll(".demo__hit path[data-at]")];
+  const timers = [];
+
+  const runScan = () => {
+    for (const timer of timers) window.clearTimeout(timer);
+    timers.length = 0;
+    demo.classList.add("is-syncing");
+    demoDoc.classList.remove("is-scanning");
+    void demoDoc.offsetWidth; // restart the sweep
+    demoDoc.classList.add("is-scanning");
+    for (const item of [...lines, ...marks]) {
+      item.classList.remove("is-lit");
+      const at = Number(item.dataset.at || 0);
+      timers.push(
+        window.setTimeout(() => item.classList.add("is-lit"), SCAN_START_MS + at * SCAN_MS),
+      );
+    }
+    timers.push(window.setTimeout(runScan, SCAN_START_MS + SCAN_MS + HOLD_MS));
+  };
+
+  // Hovering a JSON row brightens the matching bracket on the card.
+  for (const line of lines) {
+    const field = line.dataset.field;
+    const bracket = marks.find((mark) => mark.dataset.field === field);
+    if (!bracket) continue;
+    line.addEventListener("pointerenter", () => bracket.classList.add("is-hot"));
+    line.addEventListener("pointerleave", () => bracket.classList.remove("is-hot"));
+  }
+
+  if (window.matchMedia("(pointer: fine)").matches) {
+    demoDoc.addEventListener("pointermove", (event) => {
+      const rect = demoDoc.getBoundingClientRect();
+      const x = (event.clientX - rect.left) / rect.width - 0.5;
+      const y = (event.clientY - rect.top) / rect.height - 0.5;
+      demoDoc.style.setProperty("--tilt-x", `${(-y * 4).toFixed(2)}deg`);
+      demoDoc.style.setProperty("--tilt-y", `${(x * 5).toFixed(2)}deg`);
+    });
+    demoDoc.addEventListener("pointerleave", () => {
+      demoDoc.style.setProperty("--tilt-x", "0deg");
+      demoDoc.style.setProperty("--tilt-y", "0deg");
+    });
+  }
+
+  window.setTimeout(runScan, 600);
+}

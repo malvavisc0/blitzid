@@ -67,6 +67,7 @@ available; see [`../web/README.md`](../web/README.md) for those variables.
 | `BLITZID_API_MAX_QUEUED_JOBS` | no (50) | queue depth before `503` |
 | `BLITZID_API_MAX_CONCURRENT_JOBS` | no (2) | worker threads |
 | `BLITZID_API_JOB_LEASE_SECONDS` | no (120) | crash-recovery lease |
+| `BLITZID_API_CROP_ALLOW_DOWNLOADS` | no (0) | allow `/api/crop` to fetch the DocAligner fallback at request time; production images bake it |
 | `BLITZID_MODELS_DIR` | no (`/models`) | where the baked weights live |
 
 The LLM endpoint sees the OCR text of every structured call. That is
@@ -272,6 +273,7 @@ values come back normalized enough to compare directly.
 | `415` | PDF upload | Ask for a photo | "Take a photo instead of a file" |
 | `410` / `404` | Result claimed, expired, or unknown id | Store results at first read | (internal) |
 | `503` + `Retry-After` | Queue full or Redis down | Retry with backoff | "One moment, please try again" |
+| `503` on `/api/crop` | DocAligner fallback weights are missing and request-time downloads are disabled | Prefetch models into the cache or set `BLITZID_API_CROP_ALLOW_DOWNLOADS=1` | "A quick retry — our service is not ready" |
 | Document row `mismatch` | A misread character or an altered card | Retake, or human review with both values | "Let's double-check this document together" |
 | Photo row `mismatch` | The photo does not look like the document's person, or the model is wrong about a tricky portrait (artwork, heavy filters) | Human review. Never auto-reject on this alone | "Please take a fresh selfie in good light" |
 | Any row `partial` | Near-match: multi-part names, age inside the slack, an `X` sex marker | Your call; usually continue | (nothing) |

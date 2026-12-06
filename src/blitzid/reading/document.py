@@ -1,18 +1,24 @@
 """DocumentCropper — ID document localization, perspective crop, and QC.
 
-Classical CV (no neural networks): the largest high-contrast convex
-quadrilateral is located via Canny edges + contour approximation, then
-:func:`cv2.warpPerspective` lifts it into an axis-aligned canonical
-crop at the quad's own aspect ratio (no forced ID-1 size). The crop is
-quality-checked; thresholds are module constants.
+A fast classical pass locates the largest high-contrast convex
+quadrilateral via Canny edges + contour approximation. When that pass
+finds no plausible quad, or a quad with an implausible aspect ratio,
+the DocAligner LC100 ONNX model is used as a fallback, enabled by
+default. :func:`cv2.warpPerspective` lifts the chosen quad into an
+axis-aligned canonical crop at the quad's own aspect ratio (no forced
+ID-1 size). The crop is quality-checked; thresholds are module
+constants.
 
 Quality checks, each ``"pass"`` / ``"warn"`` / ``"fail"`` / ``"n/a"``:
 
 - ``document_found`` — a plausible quad (convex, at least
   :data:`MIN_DOCUMENT_AREA_FRACTION` of the image area, its boundary
   supported by image edges) was found.
-- ``aspect_ratio`` — crop w/h near ID-1 or ID-3 (tolerances
-  :data:`ASPECT_PASS_TOLERANCE` / :data:`ASPECT_WARN_TOLERANCE`).
+- ``aspect_ratio`` — crop w/h near ID-1 or ID-3 in either orientation.
+  Portrait uses a tighter pass/warn band (5%/8%) so stacked front/back
+  composites are not accepted as a single card; landscape uses 15%/35%
+  (:data:`ASPECT_PASS_TOLERANCE` / :data:`PORTRAIT_ASPECT_PASS_TOLERANCE` /
+  :data:`PORTRAIT_ASPECT_WARN_TOLERANCE` / :data:`ASPECT_WARN_TOLERANCE`).
 - ``resolution`` — short side in pixels: >= 600 pass, >= 400 warn,
   below fail.
 - ``sharpness`` — Laplacian variance of the crop: >=
@@ -23,11 +29,12 @@ Quality checks, each ``"pass"`` / ``"warn"`` / ``"fail"`` / ``"n/a"``:
 - ``face_present`` — side-aware (see :class:`DocumentCropper`); never
   fails a document.
 
-The optional injected face detector keeps this module pure CV without
-it — the detector type is imported only for type checking, so the
+The face detector type is imported only for type checking, so the
 reading domain gains no runtime dependency on the face domain. The
 optional ``detector_lock`` constructor argument serializes the
-detection call when the detector is shared across threads.
+detection call when the detector is shared across threads. The
+DocAligner fallback is loaded lazily on the first hard crop and can be
+disabled with ``deep_fallback=False``.
 """
 
 from __future__ import annotations
@@ -35,14 +42,21 @@ from __future__ import annotations
 import logging
 from contextlib import nullcontext
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol
 
 import cv2
 import numpy as np
 
 from blitzid._image import ImageInput, load_image
+from blitzid._models import default_model_dir
 from blitzid.exceptions import BlitzIDError
+from blitzid.reading._docaligner import (
+    DOCALIGNER_MODEL_FILENAME,
+    CornerPoints,
+    DocAlignerCornerDetector,
+)
 
 if TYPE_CHECKING:
     from blitzid.face.detector import FaceDetectorDNN
@@ -51,10 +65,22 @@ __all__ = ["DocumentCropper", "QualityReport"]
 
 CheckResult = Literal["pass", "warn", "fail", "n/a"]
 
+
+class _CornerDetector(Protocol):
+    """Minimal interface for a document corner detector."""
+
+    def detect(self, img: np.ndarray) -> CornerPoints | None:
+        """Return four corner points, or None when a quad is not found."""
+        ...
+
+
 ID1_ASPECT_RATIO = 1.585
 ID3_ASPECT_RATIO = 125 / 88
 ASPECT_PASS_TOLERANCE = 0.15
+PORTRAIT_ASPECT_PASS_TOLERANCE = 0.05
+PORTRAIT_ASPECT_WARN_TOLERANCE = 0.08
 ASPECT_WARN_TOLERANCE = 0.35
+MIN_CROP_EVIDENCE_STD = 5.0
 RESOLUTION_PASS_PX = 600
 RESOLUTION_WARN_PX = 400
 SHARPNESS_PASS_VAR = 120.0
@@ -197,11 +223,17 @@ def _detect_document_quad(img: np.ndarray) -> tuple[tuple[int, int], ...] | None
     return best
 
 
-def _warp_quad(img: np.ndarray, quad: tuple[tuple[int, int], ...]) -> np.ndarray:
-    """Warp the quad into an axis-aligned crop at its own aspect."""
+def _quad_dimensions(quad: tuple[tuple[int, int], ...]) -> tuple[int, int]:
+    """Return the canonical warp width and height for an ordered quad."""
     tl, tr, br, bl = (np.asarray(point, dtype=np.float64) for point in quad)
     width = max(1, int(max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl))))
     height = max(1, int(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr))))
+    return width, height
+
+
+def _warp_quad(img: np.ndarray, quad: tuple[tuple[int, int], ...]) -> np.ndarray:
+    """Warp the quad into an axis-aligned crop at its own aspect."""
+    width, height = _quad_dimensions(quad)
     src = np.asarray(quad, dtype=np.float32)
     dst = np.array(
         [[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]],
@@ -211,17 +243,41 @@ def _warp_quad(img: np.ndarray, quad: tuple[tuple[int, int], ...]) -> np.ndarray
     return cv2.warpPerspective(img, matrix, (width, height))
 
 
-def _check_aspect_ratio(crop: np.ndarray) -> CheckResult:
-    """Ratio near ID-1 or ID-3 passes; further out warns, then fails."""
-    height, width = crop.shape[:2]
+def _check_aspect_ratio_wh(width: int, height: int) -> CheckResult:
+    """Check a crop width/height against the ID-1/ID-3 standards."""
     ratio = width / height
     bases = (ID1_ASPECT_RATIO, ID3_ASPECT_RATIO)
     delta = min(abs(ratio - base) / base for base in bases)
-    if delta <= ASPECT_PASS_TOLERANCE:
+    portrait_delta = min(abs((1.0 / ratio) - base) / base for base in bases)
+    if (
+        delta <= ASPECT_PASS_TOLERANCE
+        or portrait_delta <= PORTRAIT_ASPECT_PASS_TOLERANCE
+    ):
         return "pass"
-    if delta <= ASPECT_WARN_TOLERANCE:
+    if (
+        delta <= ASPECT_WARN_TOLERANCE
+        or portrait_delta <= PORTRAIT_ASPECT_WARN_TOLERANCE
+    ):
         return "warn"
     return "fail"
+
+
+def _check_aspect_ratio(crop: np.ndarray) -> CheckResult:
+    """Ratio near ID-1 or ID-3 in either orientation passes."""
+    height, width = crop.shape[:2]
+    return _check_aspect_ratio_wh(width, height)
+
+
+def _check_quad_aspect(quad: tuple[tuple[int, int], ...]) -> CheckResult:
+    """Aspect check from quad side lengths, without warping the image."""
+    width, height = _quad_dimensions(quad)
+    return _check_aspect_ratio_wh(width, height)
+
+
+def _has_document_evidence(img: np.ndarray) -> bool:
+    """Cheap contrast gate before loading the DocAligner fallback."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return float(gray.std()) >= MIN_CROP_EVIDENCE_STD
 
 
 def _check_resolution(crop: np.ndarray) -> CheckResult:
@@ -322,6 +378,19 @@ class DocumentCropper:
             call against other threads sharing the same *detector*
             instance (the API injects its per-engine lock here).
         log_level: Logging level for the cropper's logger.
+        deep_fallback: Whether to use the DocAligner LC100 model when
+            the classical pass finds no plausible quad (default True).
+            Set False for classical-only behavior.
+        model_dir: Where the DocAligner weights live. Defaults to the
+            shared models directory.
+        allow_downloads: Whether missing DocAligner weights may be
+            downloaded.
+        deep_detector: Optional corner detector injected for tests or a
+            custom model. Used only when *deep_fallback* is True.
+
+    The cropper is safe for concurrent :meth:`crop` calls: the face
+    detector is serialized by *detector_lock* when supplied, and the
+    DocAligner detector is created once under an internal lock.
     """
 
     def __init__(
@@ -329,11 +398,21 @@ class DocumentCropper:
         detector: FaceDetectorDNN | None = None,
         detector_lock: Lock | None = None,
         log_level: int = logging.WARNING,
+        deep_fallback: bool = True,
+        model_dir: Path | None = None,
+        allow_downloads: bool = True,
+        deep_detector: _CornerDetector | None = None,
     ) -> None:
         self.logger = logging.getLogger(__name__)
         self.logger.setLevel(log_level)
         self._detector = detector
         self._detector_lock = detector_lock
+        self._deep_fallback = deep_fallback
+        self._deep_detector = deep_detector
+        self._deep_lock = Lock()
+        self._model_dir = model_dir
+        self._allow_downloads = allow_downloads
+        self._log_level = log_level
 
     def crop(
         self, image_input: ImageInput, side: str = "unknown"
@@ -354,15 +433,17 @@ class DocumentCropper:
         Raises:
             ImageError: If the image cannot be loaded or is invalid.
             BlitzIDError: If *side* is not a known side.
+            ModelError: If the DocAligner fallback is enabled and its
+                weights are missing, cannot be loaded, or inference
+                fails.
         """
         if side not in _SIDES:
             raise BlitzIDError(f"side must be one of {sorted(_SIDES)}, got {side!r}")
         img = load_image(image_input, self.logger)
-        quad = _detect_document_quad(img)
-        if quad is None:
+        quad, crop = self._locate_document(img)
+        if quad is None or crop is None:
             self.logger.info("No document quad found")
             return None, _no_document_report(side)
-        crop = _warp_quad(img, quad)
         report = self._quality_report(crop, quad, side)
         self.logger.info(
             "Document cropped: %dx%d, verdict %s",
@@ -371,6 +452,72 @@ class DocumentCropper:
             report.verdict,
         )
         return crop, report
+
+    @property
+    def deep_available(self) -> bool:
+        """Whether the DocAligner fallback is ready without loading it."""
+        if not self._deep_fallback or self._deep_detector is not None:
+            return True
+        model_dir = self._model_dir or default_model_dir()
+        return (model_dir / DOCALIGNER_MODEL_FILENAME).exists()
+
+    def _locate_document(
+        self, img: np.ndarray
+    ) -> tuple[tuple[tuple[int, int], ...] | None, np.ndarray | None]:
+        """Find a plausible document quad, using DocAligner when needed."""
+        quad = _detect_document_quad(img)
+        if quad is not None and _check_quad_aspect(quad) != "fail":
+            return quad, _warp_quad(img, quad)
+        if self._deep_fallback and _has_document_evidence(img):
+            deep = self._deep_quad(img)
+            if deep is not None:
+                self.logger.info("Document quad found by DocAligner")
+                return deep
+        if quad is not None:
+            return quad, _warp_quad(img, quad)
+        return None, None
+
+    def _deep_quad(
+        self, img: np.ndarray
+    ) -> tuple[tuple[tuple[int, int], ...], np.ndarray] | None:
+        """Run DocAligner and return a plausible ordered quad and crop.
+
+        Fractional model corners are rounded into the integral
+        :attr:`QualityReport.quad` contract before gates and warping.
+        """
+        points = self._get_deep_detector().detect(img)
+        if points is None or len(points) != 4:
+            return None
+        ordered = _order_corners(np.asarray(points, dtype=np.float32))
+        if len(set(ordered)) != 4:
+            return None
+        contour = np.asarray(ordered, dtype=np.int32).reshape(-1, 1, 2)
+        if not cv2.isContourConvex(contour):
+            return None
+        image_area = float(img.shape[0] * img.shape[1])
+        if _quad_area(ordered) < MIN_DOCUMENT_AREA_FRACTION * image_area:
+            return None
+        if _check_quad_aspect(ordered) == "fail":
+            return None
+        try:
+            crop = _warp_quad(img, ordered)
+        except cv2.error as exc:
+            self.logger.warning("DocAligner quad could not be warped: %s", exc)
+            return None
+        return ordered, crop
+
+    def _get_deep_detector(self) -> _CornerDetector:
+        """Return the injected or lazily created DocAligner detector."""
+        if self._deep_detector is not None:
+            return self._deep_detector
+        with self._deep_lock:
+            if self._deep_detector is None:
+                self._deep_detector = DocAlignerCornerDetector(
+                    model_dir=self._model_dir,
+                    log_level=self._log_level,
+                    allow_downloads=self._allow_downloads,
+                )
+            return self._deep_detector
 
     def _quality_report(
         self,

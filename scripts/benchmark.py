@@ -1,4 +1,4 @@
-"""Benchmark script — timing for detection, cache, and OCR/MRZ pipelines.
+"""Benchmark script — timing for detection, cache, OCR/MRZ, and crop.
 
 Run examples::
 
@@ -22,7 +22,7 @@ from pathlib import Path
 import cv2
 import onnxruntime as ort  # type: ignore[import-untyped]
 
-from blitzid import FaceDetectorDNN, FaceVerifier
+from blitzid import DocumentCropper, FaceDetectorDNN, FaceVerifier
 
 PRESETS = ("fast", "balanced", "accurate")
 _INIT_RUNS = 5
@@ -41,6 +41,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         type=Path,
         default=Path("images/nl_td1_id_specimen.jpg"),
         help="Document image for the OCR/MRZ benchmarks (path).",
+    )
+    parser.add_argument(
+        "--crop-image",
+        type=Path,
+        default=Path("images/nys_driver_license_sample.webp"),
+        help="Document image for the crop-fallback benchmark (path).",
     )
     parser.add_argument(
         "--runs",
@@ -165,6 +171,21 @@ def _benchmark_ocr(mrz_image: Path, runs: int) -> list[tuple[str, str, float, fl
     ]
 
 
+def _benchmark_crop(image: Path, runs: int) -> tuple[str, str, float, float]:
+    """Time DocumentCropper init plus the first crop (loads the fallback)."""
+    start = time.perf_counter()
+    cropper = DocumentCropper(log_level=logging.WARNING)
+    cropper.crop(image)
+    init_ms = (time.perf_counter() - start) * 1000
+    timings = _timed_ms(lambda: cropper.crop(image), runs)
+    return (
+        "DocumentCropper",
+        f"crop ({image.name})",
+        init_ms,
+        statistics.median(timings),
+    )
+
+
 def _cpu_model() -> str:
     """Best-effort CPU model name for the benchmark context line."""
     try:
@@ -236,6 +257,8 @@ def main(argv: Iterable[str] | None = None) -> None:
     rows = [_benchmark_detection(preset, args.image, args.runs) for preset in PRESETS]
     rows.append(_benchmark_cache(args.image, args.runs))
     rows.append(_benchmark_verification(args.image, args.runs))
+    rows.append(_benchmark_crop(args.image, args.runs))
+    rows.append(_benchmark_crop(args.crop_image, args.runs))
     rows.extend(_benchmark_ocr(args.mrz_image, args.runs))
 
     _print_header(args.markdown)

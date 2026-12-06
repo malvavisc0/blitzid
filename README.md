@@ -39,9 +39,10 @@ over 1 MiB through temporary files before the endpoint receives them.
   "correction".
 - **CPU is the target, not a fallback.** Every built-in engine is CPU:
   OpenCV DNN for YuNet/SFace and onnxruntime's `CPUExecutionProvider`
-  for PP-OCR and the attribute/anti-spoof classifiers. There is nothing
-  to install for accelerators and nothing to fall back from. What runs
-  on your laptop runs the same in a container.
+  for PP-OCR, the attribute/anti-spoof classifiers, and the DocAligner
+  document-crop fallback. There is nothing to install for accelerators
+  and nothing to fall back from. What runs on your laptop runs the same
+  in a container.
 - **Ships as a service.** The same analyses come up as an HTTP job
   queue with `docker compose up -d --no-deps api redis`, with a
   synchronous document-QC endpoint in front of them.
@@ -165,12 +166,15 @@ is exported as an OpenTelemetry trace. Note the spans carry the OCR
 text (names, document numbers, dates) — point `LANGFUSE_BASE_URL` at an
 instance you control.
 
-**Document crop and QC.** `DocumentCropper` (classical CV, no model)
-finds the document quadrilateral, warps it flat at its own aspect, and
-quality-checks the crop: document found, aspect ratio near ID-1/ID-3,
-resolution, sharpness, brightness, and a side-aware face-presence check
-(`front` without a face warns; a `back` side never fails for missing
-face). Returns the crop plus a `QualityReport` verdict.
+**Document crop and QC.** `DocumentCropper` uses a fast classical CV
+pass to find the document quadrilateral and, when that finds no
+plausible quad, falls back to DocAligner LC100 (Apache 2.0, ~4.7 MB).
+It warps the document flat at its own aspect and quality-checks the
+crop: document found, aspect ratio near ID-1/ID-3 in either
+orientation, resolution, sharpness, brightness, and a side-aware
+face-presence check (`front` without a face warns; a `back` side never
+fails for missing face). Returns the crop plus a `QualityReport`
+verdict.
 
 **HTTP API and Docker.** The `api` extra adds a FastAPI service: an
 async job queue (Redis, persistence disabled) for
@@ -335,12 +339,16 @@ On a US driver's-license back, a `barcode` section looks like this:
 }
 ```
 
-**POST /api/crop** is synchronous document QC (contour detection plus one
-YuNet pass runs in tens of ms): the perspective-corrected canonical
-crop plus quality checks (`document_found`, `aspect_ratio`,
-`resolution`, `sharpness`, `brightness`, and the side-aware
-`face_present`, which never fails a document). Optional `side` field
-(`front` / `back` / `unknown`):
+**POST /api/crop** is synchronous document QC. A classical contour pass
+runs in tens of ms; when it cannot find a plausible quad, DocAligner
+LC100 runs (~40–130 ms on the audit host, including the lazy model
+load). The response is the perspective-corrected canonical crop plus
+quality checks (`document_found`, `aspect_ratio`, `resolution`,
+`sharpness`, `brightness`, and the side-aware `face_present`, which
+never fails a document). Optional `side` field (`front` / `back` /
+`unknown`). Returns `503` when the fallback is required but its weights
+are unavailable (production images bake them; set
+`BLITZID_API_CROP_ALLOW_DOWNLOADS=1` for local request-time download):
 
 ```bash
 curl -F image=@id.jpg localhost:8000/api/crop
@@ -400,7 +408,7 @@ by the upload cap times the queue and TTL windows. Knobs live in
 [`.env.example`](.env.example) (`BLITZID_API_REDIS_URL`,
 `BLITZID_API_MAX_UPLOAD_MB`, `BLITZID_API_JOB_TTL_SECONDS`,
 `BLITZID_API_MAX_QUEUED_JOBS`, `BLITZID_API_MAX_CONCURRENT_JOBS`,
-`BLITZID_API_JOB_LEASE_SECONDS`). Every `v*` tag push publishes
+`BLITZID_API_JOB_LEASE_SECONDS`, `BLITZID_API_CROP_ALLOW_DOWNLOADS`). Every `v*` tag push publishes
 `ghcr.io/malvavisc0/blitzid` (amd64), gated on the full CI gate plus a
 compose smoke test. The GHCR package is public.
 
@@ -689,11 +697,17 @@ print(record.document_type, [(f.name, f.value) for f in record.fields])
 
 ### `DocumentCropper`
 
-Defined in [`reading/document.py`](src/blitzid/reading/document.py). Pure-CV document localization and QC: finds the largest plausible document quad (Canny edges + contour approximation), warps it into an axis-aligned canonical crop at the quad's own aspect, and quality-checks the crop (thresholds are documented module constants).
+Defined in [`reading/document.py`](src/blitzid/reading/document.py). Document localization and QC: a fast classical pass (Canny edges + contour approximation) finds the largest plausible document quad; when that finds no plausible quad, DocAligner LC100 (Apache 2.0, ~4.7 MB) is used as a fallback. The chosen quad is warped into an axis-aligned canonical crop at its own aspect, and the crop is quality-checked (thresholds are documented module constants).
 
 | Method | Description |
 |---|---|
 | `crop(image_input, side="unknown")` | Returns `(crop, QualityReport)`; crop is None when no document was found |
+
+**Constructor:** `detector`, `detector_lock`, and `log_level` as before;
+`deep_fallback=True` enables the DocAligner fallback, `model_dir` and
+`allow_downloads` control its weights, and `deep_detector` injects a
+custom corner detector (used by tests). Set `deep_fallback=False` for
+the classical-only path.
 
 **`QualityReport`** — frozen dataclass: `quad` (corners clockwise from
 top-left, or None), `width`, `height`, `side`, `face_found`, `checks`
@@ -785,19 +799,26 @@ Docker image with `python scripts/download_models.py` (default target:
 ## Performance
 
 Rough single-image timings from [`scripts/benchmark.py`](scripts/benchmark.py)
-(11th Gen Intel Core i7-11850H; python 3.13, opencv 5.1, onnxruntime
-1.32, x86_64; median of 20 warm runs; init is the median of 5
-constructions):
+(AMD Ryzen Threadripper PRO 5975WX, 32 cores / 64 threads; python
+3.12, opencv 5.1, onnxruntime 1.32, x86_64; median of 5 warm runs; init
+is the median of 5 constructions):
 
 | Pipeline | Benchmark | Init (ms) | Median (ms) |
 |---|---|---|---|
-| fast | `detect_face` (specimen ID card) | 2.5 | 6.9 |
-| balanced | `detect_face` (specimen ID card) | 2.3 | 9.2 |
-| accurate | `detect_face` (specimen ID card) | 2.3 | 8.3 |
-| balanced | `detect_face_with_metrics` (cache hit) | — | 3.7 |
-| FaceVerifier | `verify` (specimen ID card, same image twice) | 32.2 | 26.5 |
-| RapidOCRReader | `read` (specimen ID card) | 753.3 | 918.9 |
-| MRZReader | `read` (specimen ID card) | 927.4 | 956.6 |
+| fast | `detect_face` (specimen ID card) | 2.5 | 8.8 |
+| balanced | `detect_face` (specimen ID card) | 2.4 | 12.4 |
+| accurate | `detect_face` (specimen ID card) | 2.4 | 11.6 |
+| balanced | `detect_face_with_metrics` (cache hit) | — | 3.3 |
+| FaceVerifier | `verify` (specimen ID card, same image twice) | 35.7 | 27.8 |
+| DocumentCropper | `crop` (German ID, classical fast path) | 27.9 | 26.9 |
+| DocumentCropper | `crop` (NYS license, DocAligner fallback) | 155.0 | 125.9 |
+| RapidOCRReader | `read` (specimen ID card) | 771.4 | 563.7 |
+| MRZReader | `read` (specimen ID card) | 575.8 | 545.8 |
+
+For the NYS crop row, init includes the first lazy DocAligner load and
+the median includes the classical pass plus the fallback. Production
+images bake the weights; a missing cache returns `503` unless
+`BLITZID_API_CROP_ALLOW_DOWNLOADS=1` is set.
 
 The benchmark reports the CPU model automatically, so results files in
 `results/` carry the same context. Re-run locally with

@@ -132,10 +132,12 @@ services:
       # Five engines load at startup; give the first probe more slack.
       start_period: 30s
       retries: 3
-    # Every engine weight is baked into the image at /models. To share a
-    # weight cache across replicas, add a volume at /models and run
-    #   docker compose run --rm api python scripts/download_models.py
-    # once to populate it; keep the baked path otherwise.
+    # Every engine weight is baked into the image at /models, including
+    # DocAligner. To share a weight cache across replicas, add a volume
+    # at /models and run
+    #   docker compose run --rm api python scripts/download_models.py --models-dir /models
+    # once to populate it; re-run it when upgrading to a release that
+    # adds a model. Keep the baked path otherwise.
   postgres:
     image: postgres:17-alpine
     environment:

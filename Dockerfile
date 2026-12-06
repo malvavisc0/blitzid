@@ -12,7 +12,7 @@ COPY scripts/ scripts/
 # Only the API extra and dev toolchain are outside the core.
 RUN uv sync --frozen --extra api --extra scripts
 # Bake every engine's weights (YuNet, SFace, FairFace, MiniFASNet,
-# RapidOCR) so cold start needs no downloads.
+# DocAligner, RapidOCR) so cold start needs no downloads.
 RUN uv run --no-sync python scripts/download_models.py --models-dir /models
 
 # ── Runtime: venv + baked weights, non-root ─────────────────────

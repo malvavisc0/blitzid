@@ -46,7 +46,8 @@ CPU. Typed Python library (`blitzid`, src layout) with two layers:
 - **Reading** (`src/blitzid/reading/`): RapidOCR text lines (core), ICAO 9303
   MRZ parsing (TD1/TD2/TD3), AAMVA PDF417 driver's-license parsing (core,
   `zxing-cpp`), LLM-backed structured extraction (core), document
-  localization/perspective crop/QC, and printed-vs-MRZ-vs-photo consistency.
+  localization/perspective crop/QC with a classical fast pass and an
+  Apache-2.0 DocAligner fallback, and printed-vs-MRZ-vs-photo consistency.
 
 Inputs are file paths, NumPy arrays (BGR), or PIL Images. Face outputs are
 `(x, y, w, h, confidence)` tuples + crops.
@@ -248,7 +249,8 @@ Checklist:
     `verifier.py` (`FaceVerifier`), `_attributes.py` (FairFace),
     `_antispoof.py` (MiniFASNet), `_motion.py` (challenge-response liveness).
   - Reading (`src/blitzid/reading/`): `ocr.py`, `mrz.py`, `barcode.py`,
-    `structurize.py`, `consistency.py`, `document.py`, `_observability.py`.
+    `structurize.py`, `consistency.py`, `document.py`, `_docaligner.py`,
+    `_observability.py`.
   - Shared top level: `_image.py` (input loading/normalization), `_models.py`
     (`ModelManager` — pinned download + CPU `onnxruntime.InferenceSession`,
     platformdirs cache), `_dates.py` (date coercion).
@@ -272,7 +274,9 @@ Checklist:
     keeps unknown tags raw in `extra_tags`, and raises `BarcodeError` naming
     the offending field.
   - Consistency: `cross_check` → `ConsistencyReport`.
-  - Document: `DocumentCropper.crop()` → `(crop, QualityReport)`.
+  - Document: `DocumentCropper.crop()` → `(crop, QualityReport)`; a
+    classical pass for the fast path, with DocAligner LC100 as the
+    default fallback when no plausible quad is found.
 
 ## Domain conventions
 
@@ -287,9 +291,12 @@ Checklist:
 - Model weights download on demand to `BLITZID_MODELS_DIR` when set, else the
   `platformdirs` user cache — never into the repo. Downloads are pinned by
   SHA-256. `scripts/download_models.py` pre-fetches all weights for Docker.
-- No fallbacks between models or providers: exactly one YuNet detector and one
-  SFace recognizer on the CPU DNN backend; anything missing or unloadable
-  raises `ModelError`.
+- No fallbacks between face models or providers: exactly one YuNet detector
+  and one SFace recognizer on the CPU DNN backend; anything missing or
+  unloadable raises `ModelError`. The document cropper is the deliberate
+  exception: a classical fast pass plus a DocAligner LC100 fallback, loaded
+  lazily and gated by area, four-corner, and ID-aspect checks. It fails
+  closed with `ModelError` when the fallback weights are missing.
 
 ## Testing
 

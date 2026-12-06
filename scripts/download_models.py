@@ -5,8 +5,9 @@ Run examples::
     python scripts/download_models.py
     python scripts/download_models.py --models-dir /models
 
-YuNet (face detection), SFace (face recognition), and RapidOCR text
-weights always download (all are core dependencies).
+YuNet (face detection), SFace (face recognition), DocAligner
+(document-crop fallback), and RapidOCR text weights always download
+(all are core dependencies).
 """
 
 from __future__ import annotations
@@ -37,6 +38,11 @@ from blitzid.face._yunet import (
     YUNET_MODEL_FILENAME,
     YUNET_MODEL_SHA256,
     YUNET_MODEL_URL,
+)
+from blitzid.reading._docaligner import (
+    DOCALIGNER_MODEL_FILENAME,
+    DOCALIGNER_MODEL_SHA256,
+    DOCALIGNER_MODEL_URL,
 )
 
 
@@ -107,6 +113,20 @@ def _download_antispoof(models_dir: Path) -> None:
     print(f"MiniFASNet anti-spoof: {manager.model_path} ({size_kb:.0f} KB)")
 
 
+def _download_docaligner(models_dir: Path) -> None:
+    """Download the DocAligner document-corner weights if missing."""
+    manager = ModelManager(
+        models_dir,
+        logging.getLogger("download_models"),
+        filename=DOCALIGNER_MODEL_FILENAME,
+        url=DOCALIGNER_MODEL_URL,
+        sha256=DOCALIGNER_MODEL_SHA256,
+    )
+    manager.ensure_model_exists()
+    size_kb = manager.model_path.stat().st_size / 1024
+    print(f"DocAligner document corners: {manager.model_path} ({size_kb:.0f} KB)")
+
+
 def _download_rapidocr(models_dir: Path) -> None:
     """Download every RapidOCR text-reading weight."""
     from omegaconf import OmegaConf
@@ -131,6 +151,7 @@ def main(argv: Iterable[str] | None = None) -> None:
     _download_sface(args.models_dir)
     _download_attributes(args.models_dir)
     _download_antispoof(args.models_dir)
+    _download_docaligner(args.models_dir)
     _download_rapidocr(args.models_dir)
 
 

@@ -1077,6 +1077,19 @@ class TestCrop:
             assert body["quad"] is None
             assert body["crop_base64"] is None
 
+    def test_crop_model_unavailable_returns_503(self) -> None:
+        class _UnavailableCropper:
+            def crop(self, img: np.ndarray, side: str) -> Any:
+                raise ModelError("DocAligner weights missing")
+
+        with _client(store=MemoryJobStore()) as client:
+            client.app.state.cropper = _UnavailableCropper()
+            response = self._crop(client, np.full((600, 800, 3), 128, dtype=np.uint8))
+            assert response.status_code == 503
+            assert response.headers["Retry-After"] == "60"
+            assert "fallback unavailable" in response.json()["detail"]
+            assert "BLITZID_API_CROP_ALLOW_DOWNLOADS" in response.json()["detail"]
+
     def test_back_side_face_not_expected(
         self, synthetic_document: Callable[..., np.ndarray]
     ) -> None:

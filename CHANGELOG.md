@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `DocumentCropper` now enables a DocAligner LC100 fallback by default
+  when the classical detector finds no plausible document quad. This
+  fixes false rejects on low-contrast or white-background captures,
+  including the committed NYS/TLC driver-license fixtures. The Apache
+  2.0 model is ~4.7 MB, runs on the existing onnxruntime CPU path, and
+  is only loaded when needed. New constructor arguments:
+  `deep_fallback` (default True), `model_dir`, `allow_downloads`, and
+  `deep_detector`. `scripts/download_models.py` prefetches the weights
+  for Docker. The API disables request-time downloads by default and
+  returns `503` when the fallback is required but its weights are
+  missing; set `BLITZID_API_CROP_ALLOW_DOWNLOADS=1` to opt in.
+
+### Fixed
+
+- Document crop QC accepts ID-1/ID-3 aspect ratios in portrait
+  orientation, so vertical US under-21 licenses are not rejected solely
+  because the card is rotated. Portrait uses a tighter 5%/8% pass/warn
+  band than landscape so spaced front/back composites are still
+  rejected.
+- DocAligner postprocessing now works at a bounded resolution and exits
+  on the first empty corner channel, avoiding full-resolution heatmap
+  memory/CPU cost at the 10000×10000 upload bound.
+- Deep DocAligner quads must be convex before they are warped, and
+  aspect plausibility is checked from corner geometry before any
+  full-resolution warp.
+
 ## [0.5.0] - 2026-11-24
 
 ### Added

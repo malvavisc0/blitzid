@@ -74,7 +74,7 @@ from blitzid.api._upload import (
     validate_analyze_upload,
     validate_image_upload,
 )
-from blitzid.exceptions import BlitzIDError, FaceVerificationError
+from blitzid.exceptions import BlitzIDError, FaceVerificationError, ModelError
 from blitzid.face._antispoof import AntiSpoofReader
 from blitzid.face._attributes import FaceAttributeReader
 from blitzid.face._face import Face
@@ -182,6 +182,7 @@ class ApiConfig:
     lease_seconds: int
     saas_database_url: str = ""
     auth_required: bool = False
+    crop_allow_downloads: bool = False
 
     @classmethod
     def from_env(cls) -> ApiConfig:
@@ -199,6 +200,10 @@ class ApiConfig:
             lease_seconds=int(os.environ.get("BLITZID_API_JOB_LEASE_SECONDS", "120")),
             saas_database_url=os.environ.get("BLITZID_SAAS_DATABASE_URL", ""),
             auth_required=os.environ.get("BLITZID_API_AUTH_REQUIRED", "0").lower()
+            in {"1", "true", "yes", "on"},
+            crop_allow_downloads=os.environ.get(
+                "BLITZID_API_CROP_ALLOW_DOWNLOADS", "0"
+            ).lower()
             in {"1", "true", "yes", "on"},
         )
 
@@ -491,7 +496,14 @@ def create_app(
         app.state.cropper = DocumentCropper(
             detector=app_engines.detector,
             detector_lock=app_engines.detector_lock,
+            allow_downloads=config.crop_allow_downloads,
         )
+        if not app.state.cropper.deep_available:
+            _LOG.warning(
+                "DocAligner crop fallback weights are missing; hard "
+                "/api/crop requests will return 503 until the models cache "
+                "is populated"
+            )
         api_auth = (
             build_api_auth(config.saas_database_url, config.redis_url)
             if config.auth_required
@@ -804,6 +816,7 @@ def _register_routes(app: FastAPI) -> None:
             413: {"description": "Upload exceeds the configured size cap."},
             415: {"description": "PDF upload; this endpoint accepts images only."},
             422: {"description": "Unknown `side` value."},
+            503: {"description": "Document crop fallback model unavailable."},
         },
     )
     def crop_document(
@@ -820,7 +833,15 @@ def _register_routes(app: FastAPI) -> None:
         max_bytes = request.app.state.config.max_upload_bytes
         data = image.file.read(max_bytes + 1)
         img = validate_image_upload(data, max_bytes)
-        crop, report = request.app.state.cropper.crop(img, side)
+        try:
+            crop, report = request.app.state.cropper.crop(img, side)
+        except ModelError as exc:
+            raise HTTPException(
+                503,
+                f"document crop fallback unavailable: {exc}; prefetch the "
+                "model cache or set BLITZID_API_CROP_ALLOW_DOWNLOADS=1",
+                headers={"Retry-After": "60"},
+            ) from exc
         return CropResponse(
             quad=[list(point) for point in report.quad] if report.quad else None,
             crop_base64=encode_jpeg_b64(crop) if crop is not None else None,

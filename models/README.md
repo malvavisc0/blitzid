@@ -24,22 +24,26 @@ python scripts/download_models.py --models-dir /models
 - `minifasnet_v2.onnx` — MiniFASNetV2 anti-spoof model (live vs
   printed photo vs screen photo, ~1.7 MB); managed by `ModelManager`
   with the `filename`/`url`/`sha256` overrides.
+- `docaligner_lcnet100.onnx` — DocAligner LC100 document-corner model
+  (fallback when the classical crop finds no plausible quad, ~4.7 MB);
+  managed by `ModelManager` with the `filename`/`url`/`sha256`
+  overrides.
 - `rapidocr/` — PP-OCR text detection, direction classification, and text
   recognition models (core dependency); managed by RapidOCR's downloader,
   redirected from its in-package default.
 
-The YuNet, SFace, FairFace, and MiniFASNet downloads are verified
-against pinned SHA-256 digests before being moved into place; RapidOCR
-uses its own downloader. Model weights are not covered by blitzid's MIT
-license; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+The YuNet, SFace, FairFace, MiniFASNet, and DocAligner downloads are
+verified against pinned SHA-256 digests before being moved into place;
+RapidOCR uses its own downloader. Model weights are not covered by
+blitzid's MIT license; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Default location
 
 When unset, weights download on first use to the `platformdirs` user cache
 (`~/.cache/blitzid/models/` on Linux). Set `BLITZID_MODELS_DIR` to
 relocate all models (e.g. a Docker volume), or pass `model_dir=` to the
-detector, verifier, attribute/anti-spoof readers, or `RapidOCRReader`
-for per-instance control.
+detector, verifier, attribute/anti-spoof readers, `DocumentCropper`, or
+`RapidOCRReader` for per-instance control.
 
 ## Docker
 

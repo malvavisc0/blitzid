@@ -52,7 +52,19 @@ def test_landing_renders(client: TestClient) -> None:
     assert "You keep the rules" in response.text
     assert "/static/passport-specimen.webp" in response.text
     assert 'href="/docs">Read the docs</a>' in response.text
-    assert 'href="#pricing">Hosted plans from $5/month</a>' in response.text
+    assert 'href="#pricing">View hosted plans</a>' in response.text
+    assert 'id="pricing"' in response.text
+    assert "<span>Hosted plans from $5/month</span>" in response.text
+    assert 'id="developers-title">Submit, poll, save</h2>' in response.text
+    lead = response.text.split('<p class="lead">', 1)[1].split("</p>", 1)[0]
+    assert " ".join(lead.split()) == (
+        "Extract names, document numbers, and expiry dates from passports, "
+        "ID cards, and driver's licenses as JSON."
+    )
+    assert (
+        "MRZ check digits test whether the encoded fields are consistent, "
+        "not whether the document is genuine."
+    ) in " ".join(response.text.split())
     assert '<section class="retention-panel" aria-labelledby="retention-title">' in (
         response.text
     )

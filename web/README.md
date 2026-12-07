@@ -71,7 +71,8 @@ These shortcuts are disabled in production and whenever
 
 In Stripe's default Customer Portal configuration, enable **Switch plan** and
 add both configured monthly prices. Configure proration and effective timing
-there. **Change plan** opens Stripe to confirm the update to the existing
+there. **Compare plans** shows the available plans. Selecting **Switch to Pro**
+or **Switch to Starter** opens Stripe to confirm the change to the existing
 subscription. Downgrades keep existing keys and current-month usage; the lower
 limits apply once the plan change takes effect. **Manage billing** opens the
 portal for payment methods and invoices.

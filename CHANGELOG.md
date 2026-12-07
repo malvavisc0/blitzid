@@ -18,10 +18,10 @@ All notable changes to this project will be documented in this file.
   returns `503` when the fallback is required but its weights are
   missing; set `BLITZID_API_CROP_ALLOW_DOWNLOADS=1` to opt in.
 - Hosted API calls are metered per endpoint (route templates only), and
-  the dashboard shows an "Endpoints this month" table with share bars.
+  the dashboard shows a "Requests by endpoint" table with usage bars.
   Backed by the new `usage_endpoint_daily` table.
 - The dashboard heading shows the OAuth avatar with an initials
-  fallback and the current month.
+  fallback and the account creation month.
 
 ### Changed
 

@@ -57,7 +57,7 @@
           <section class="app-panel" aria-labelledby="usage-title">
             <div class="app-panel__head">
               <h2 id="usage-title">Usage this month</h2>
-              <span class="app-meta">Resets on the 1st (UTC)</span>
+              {% if quota %}<span class="app-meta">Quota resets on the 1st (UTC)</span>{% endif %}
             </div>
             <p class="app-metric">
               <strong>{{ "{:,}".format(used) }}</strong>
@@ -118,7 +118,7 @@
             {% if limits and entitled and not confirming_preview_cancellation %}
             {{ plan_limits(limits, summary=true) }}
             {% endif %}
-            {% set show_change_plan = can_switch_plan and not comparing_plans %}
+            {% set show_compare_link = can_switch_plan and not comparing_plans %}
             {% if confirming_preview_cancellation %}
             <div class="preview-cancellation">
               <h3 id="cancel-plan" tabindex="-1">Cancel preview plan?</h3>
@@ -131,10 +131,10 @@
                 </form>
               </div>
             </div>
-            {% elif show_change_plan or can_manage_billing or can_cancel_plan or org.plan == "enterprise" %}
+            {% elif show_compare_link or can_manage_billing or can_cancel_plan or org.plan == "enterprise" %}
             <div class="row-actions app-panel__actions">
-              {% if show_change_plan %}
-              <a class="button button--soft" href="/dashboard?plans=1#plan-options">Change plan</a>
+              {% if show_compare_link %}
+              <a class="button button--soft" href="/dashboard?plans=1#plan-options">Compare plans</a>
               {% endif %}
               {% if can_manage_billing %}
               {{ billing_button(quiet=can_switch_plan) }}
@@ -223,8 +223,8 @@
           </p>
           {% elif at_key_limit %}
           <p class="empty-state">
-            {% if active_keys > max_keys %}You're over your plan's key limit. Revoke extra keys or let rotating keys expire before adding more.
-            {% else %}All key slots are in use. Rotate a key to replace it or revoke one to free a slot.{% endif %}
+            {% if active_keys > max_keys %}You're over your plan's key limit. Revoke extra keys or wait for rotating keys to expire.
+            {% else %}To add another key, revoke an existing one. Use Rotate to replace a key.{% endif %}
           </p>
           {% else %}
           <form class="key-create" method="post" action="/dashboard/keys">
@@ -289,7 +289,7 @@
 
         <section class="app-panel" aria-labelledby="endpoints-title">
           <div class="app-panel__head">
-            <h2 id="endpoints-title">Endpoints this month</h2>
+            <h2 id="endpoints-title">Requests by endpoint</h2>
             <div class="app-meta">{{ month_label }} (UTC)</div>
           </div>
           {% if endpoint_usage %}
@@ -317,7 +317,7 @@
             </table>
           </div>
           {% else %}
-          <p class="empty-state">No API calls recorded yet. Counts appear after the first request.</p>
+          <p class="empty-state">No requests recorded this month.</p>
           {% endif %}
         </section>
       </div>

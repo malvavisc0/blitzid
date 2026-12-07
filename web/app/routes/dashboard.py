@@ -36,10 +36,13 @@ router = APIRouter()
 
 _ERRORS = {
     "plan": "Choose an active plan before creating or using API keys.",
-    "keylimit": "You reached the key limit for this plan. Revoke one first.",
+    "keylimit": (
+        "You've reached your plan's key limit. "
+        "Revoke an unused key or wait for rotating keys to expire."
+    ),
     "notfound": "That API key no longer exists.",
     "choose-plan": "Choose Starter or Pro to continue.",
-    "already": "You already have a subscription. Use Change plan or Manage billing.",
+    "already": "You already have a subscription. See Current plan for your options.",
     "checkout": "Checkout could not be started. Try again or contact support.",
     "portal": "Stripe billing could not be opened. Try again or contact support.",
     "choose-other": "Choose a different plan to continue.",

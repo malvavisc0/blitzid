@@ -16,16 +16,17 @@
               <span>You keep the rules.</span>
             </h1>
             <p class="lead">
-              Get names, document numbers, and expiry dates from passports,
-              ID cards, and driver's licenses. Apply your own rules for what
-              to accept or send for review.
+              Extract names, document numbers, and expiry dates from passports,
+              ID cards, and driver's licenses as JSON.
             </p>
             <div class="actions">
-              <a class="button button--primary button--lg" href="{{ '/dashboard' if signed_in else '/login' }}">{{ "Open dashboard" if signed_in else "Get an API key" }}</a>
+              <a class="button button--primary button--lg" href="{{ '/dashboard' if signed_in else '#pricing' }}">{{ "Open dashboard" if signed_in else "View hosted plans" }}</a>
               <a class="button button--on-dark button--lg" href="/docs">Read the docs</a>
             </div>
+            {% set starting_price = "Hosted plans from $" ~ plans.starter.monthly_price_usd ~ "/month" %}
             <p class="proof-line">
-              <a href="#pricing">Hosted plans from ${{ plans.starter.monthly_price_usd }}/month</a>
+              {% if signed_in %}<a href="#pricing">{{ starting_price }}</a>
+              {% else %}<span>{{ starting_price }}</span>{% endif %}
               <a href="#data-handling">Data handling</a>
             </p>
           </div>
@@ -181,10 +182,10 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
       <section class="section section--soft" id="developers" aria-labelledby="developers-title">
         <div class="container">
           <div class="section-head">
-            <h2 id="developers-title">Three HTTP calls</h2>
+            <h2 id="developers-title">Submit, poll, save</h2>
             <p>
-              Submit one image or PDF, poll from your backend, save the first
-              finished response. No SDK required.
+              Submit an image or PDF, poll until the job finishes, and save
+              the first completed response. No SDK required.
             </p>
           </div>
 
@@ -192,7 +193,7 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
             <div class="developer__copy">
               <ol class="quickstart">
                 <li>
-                  <h3>Send one document image</h3>
+                  <h3>Upload an image or PDF</h3>
                   <p>
                     In a multipart POST <code class="inline-code">/api/analyze</code>,
                     send the file as <code class="inline-code">image</code> and list
@@ -232,13 +233,13 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
                   </li>
                   <li class="timeline__step">
                     <span class="timeline__code">200</span>
-                    <span class="timeline__name">Queued, then running</span>
+                    <span class="timeline__name">Queued or running</span>
                     <span class="timeline__detail">keep polling with GET</span>
                   </li>
                   <li class="timeline__step">
                     <span class="timeline__code">200</span>
-                    <span class="timeline__name">Done</span>
-                    <span class="timeline__detail">the first read claims the result</span>
+                    <span class="timeline__name">Done or failed</span>
+                    <span class="timeline__detail">save the result on the first read</span>
                   </li>
                 </ol>
               </div>
@@ -356,7 +357,7 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
                 <li>{{ plan.requests_per_minute }} requests / minute</li>
                 <li>{{ "Priority email support" if plan_id == "pro" else "Email support" }}</li>
               </ul>
-               <a class="button button--{{ 'soft' if plan_id == 'pro' else 'secondary' }} button--block" href="{{ '/dashboard?plans=1#plan-options' if signed_in else '/login' }}">{{ "View plans" if signed_in else "Choose " ~ (plan_id | capitalize) }}</a>
+              <a class="button button--{{ 'soft' if plan_id == 'pro' else 'secondary' }} button--block" href="{{ '/dashboard?plans=1#plan-options' if signed_in else '/login' }}">{{ "View plans" if signed_in else "Choose " ~ (plan_id | capitalize) }}</a>
             </article>
             {% endfor %}
 
@@ -407,10 +408,9 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
               <details>
                 <summary>Does a valid MRZ prove the ID is genuine?</summary>
                 <p>
-                  No. A valid MRZ or barcode proves the document is readable and
-                  internally consistent. Genuine-document checks need policies,
-                  issuing authority data, or vendor-specific security features.
-                  BlitzID gives you signals; your code makes the decision.
+                  No. MRZ check digits test whether the encoded fields are
+                  consistent, not whether the document is genuine. BlitzID reports
+                  those checks; your application decides what to accept.
                 </p>
               </details>
               <details>

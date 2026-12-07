@@ -426,6 +426,7 @@ def test_create_key_enforces_active_key_limit(app: Any, client: TestClient) -> N
     assert second.headers["location"] == "/dashboard?error=keylimit"
     dashboard = client.get("/dashboard").text
     assert "1 of 1 active" in dashboard
+    assert "To add another key, revoke an existing one." in dashboard
     assert 'action="/dashboard/keys"' not in dashboard
 
 
@@ -434,7 +435,7 @@ def test_dashboard_shows_endpoint_usage(app: Any, client: TestClient) -> None:
     _activate(app, plan="starter")
     token = _csrf(client)
     client.post("/dashboard/keys", data={"name": "Prod", "csrf_token": token})
-    assert "No API calls recorded yet" in client.get("/dashboard").text
+    assert "No requests recorded this month." in client.get("/dashboard").text
     usage_day = utcnow().date()
     with app.state.db.session_factory() as db:
         db.scalars(select(User)).one().created_at = datetime(2024, 5, 10, tzinfo=UTC)
@@ -453,6 +454,7 @@ def test_dashboard_shows_endpoint_usage(app: Any, client: TestClient) -> None:
     dashboard = client.get("/dashboard").text
     assert 'Member since <time datetime="2024-05">May 2024</time>' in dashboard
     assert usage_day.strftime("%B %Y (UTC)") in dashboard
+    assert 'id="endpoints-title">Requests by endpoint</h2>' in dashboard
     assert "/api/analyze" in dashboard
     assert "/api/barcode" in dashboard
     assert ">12<" in dashboard
@@ -468,6 +470,7 @@ def test_dashboard_shows_usage_without_an_empty_chart(
     assert "Current plan" in dashboard
     assert 'href="/docs">API docs</a>' in dashboard
     assert "$5 / month" in dashboard
+    assert "Quota resets on the 1st (UTC)" in dashboard
     assert "1,000 requests remaining" in dashboard
     assert "Quickstart" not in dashboard
     assert 'class="usage-chart"' not in dashboard
@@ -502,6 +505,7 @@ def test_enterprise_dashboard_shows_unlimited_plan_limits(
     dashboard = client.get("/dashboard")
     assert dashboard.status_code == 200
     assert dashboard.text.count("<dd>Unlimited</dd>") == 3
+    assert "Quota resets" not in dashboard.text
 
 
 def test_rotate_and_revoke(app: Any, client: TestClient) -> None:
@@ -592,12 +596,13 @@ def test_plan_switch_uses_stripe_instead_of_checkout(
     _activate(app)
     token = _csrf(client)
     dashboard = client.get("/dashboard")
-    assert 'href="/dashboard?plans=1#plan-options"' in dashboard.text
+    compare_link = 'href="/dashboard?plans=1#plan-options">Compare plans</a>'
+    assert compare_link in dashboard.text
     assert "Manage billing" in dashboard.text
     compare = client.get("/dashboard?plans=1")
     assert "Compare plans" in compare.text
     assert "Hide plans" in compare.text
-    assert "Change plan" not in compare.text
+    assert compare_link not in compare.text
     assert "Switch to Pro" in compare.text
     assert "Switch to Starter" not in compare.text
 
@@ -608,6 +613,9 @@ def test_plan_switch_uses_stripe_instead_of_checkout(
         follow_redirects=False,
     )
     assert checkout.headers["location"] == "/dashboard?error=already"
+    assert "See Current plan for your options." in (
+        client.get(checkout.headers["location"]).text
+    )
     change = client.post(
         "/billing/change-plan",
         data={"plan": "pro", "csrf_token": token},
@@ -800,7 +808,7 @@ def test_past_due_account_shows_payment_recovery(app: Any, client: TestClient) -
     assert "Update your payment method to restore API access" in response.text
     assert "Manage billing" in response.text
     assert 'action="/billing/cancel"' in response.text
-    assert "Change plan" not in response.text
+    assert "Compare plans" not in response.text
     assert "Choose a plan" not in response.text
     assert "Usage this month" not in response.text
 
@@ -875,6 +883,10 @@ def test_local_plan_switch_keeps_billing_period_and_existing_keys(
             assert re.search(rf"<dt>{label}</dt>\s*<dd>{value}</dd>", summary)
         if target == "starter":
             assert "2 of 1 active" in switched.text
+            assert (
+                "Revoke extra keys or wait for rotating keys to expire."
+                in switched.text
+            )
             assert 'action="/dashboard/keys"' not in switched.text
         with app.state.db.session_factory() as db:
             org = db.scalars(select(Organization)).one()
@@ -1024,7 +1036,7 @@ def test_webhook_syncs_scheduled_cancellation_and_plan_end(
     assert "Stripe is syncing" not in dashboard
     assert "Usage this month" in dashboard
     assert "Manage billing" in dashboard
-    assert "Cancel plan" not in dashboard and "Change plan" not in dashboard
+    assert "Cancel plan" not in dashboard and "Compare plans" not in dashboard
 
     notify("evt_resumed", cancel_at=None, cancel_at_period_end=False)
     assert ">Cancel plan</button>" in client.get("/dashboard").text

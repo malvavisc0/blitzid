@@ -32,15 +32,15 @@
       .dark-mode {
         --scalar-color-1: var(--paper);
         --scalar-color-2: var(--muted-dark);
-        --scalar-color-accent: var(--flash);
+        --scalar-color-accent: var(--accent-on-dark);
         --scalar-background-1: var(--ink);
         --scalar-background-2: var(--ink-2);
-        --scalar-background-accent: color-mix(in srgb, var(--flash) 12%, transparent);
+        --scalar-background-accent: color-mix(in srgb, var(--accent-on-dark) 12%, transparent);
         --scalar-border-color: var(--border-dark);
         --scalar-sidebar-background-1: var(--ink-2);
       }
       .dark-mode :focus-visible {
-        outline-color: var(--flash);
+        outline-color: var(--accent-on-dark);
       }
       .references-rendered pre {
         font-size: 13px;

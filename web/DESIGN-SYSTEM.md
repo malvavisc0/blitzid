@@ -2,18 +2,24 @@
 
 The reference for humans and agents changing `web/`. If a prompt says "make it
 pop", read this file instead. Source of truth for tokens is
-`static/app.css` `:root`; this document explains how to use them.
+`app/static/app.css` `:root`; this document explains how to use them.
 
 ## Brand
 
-- Ink navy (`--ink` #101828) carries structure; lightning yellow (`--flash`
-  #f2ff55) is the only accent and stays rare enough to stay loud; teal
-  (`--data`) marks machine-read data; red is destructive only.
+- Ink navy (`--ink` #101828) carries structure. Use indigo (`--accent` #374db8)
+  for links and primary actions on light surfaces, and soft blue
+  (`--accent-on-dark` #b7c9f4) for the wordmark, focus, and accents on navy.
+  Use muted blue (`--usage-accent` #50659f) for dashboard usage and indigo
+  for plan selection. Keep teal for extracted data and active/success states,
+  amber for warnings, and red for destructive actions.
 - All text is JetBrains Mono. One typeface is the identity — never introduce
   another family or a "modern" sans "for readability".
 - The voice is short and declarative ("We read the ID. You keep the rules.").
   Product-true over promotional. No aspirational marketing lines on app
   surfaces (`dashboard`, `login`, key pages): utility copy only.
+- The social card is `app/static/og.svg`. Rasterize it to `app/static/og.png`
+  with `rsvg-convert` and the bundled JetBrains Mono available to Fontconfig.
+  Bump the share image version in `app/templating.py` when the artwork changes.
 
 ## Composition
 

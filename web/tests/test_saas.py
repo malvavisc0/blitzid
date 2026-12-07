@@ -219,11 +219,14 @@ def test_protected_route_redirects_to_login(client: TestClient) -> None:
     assert response.headers["location"] == "/login"
 
 
-def test_login_page_links_providers(client: TestClient) -> None:
+@pytest.mark.parametrize("providers", [("google",), ("github",), ("github", "google")])
+def test_login_page_links_providers(
+    app: Any, client: TestClient, providers: tuple[str, ...]
+) -> None:
+    app.state.oauth_providers = {provider: FakeProvider() for provider in providers}
     response = client.get("/login")
     assert response.status_code == 200
-    assert 'href="/auth/login/google"' in response.text
-    assert 'href="/auth/login/github"' not in response.text
+    assert tuple(re.findall(r'href="/auth/login/(\w+)"', response.text)) == providers
     assert 'href="/terms"' in response.text
     assert 'href="/privacy"' in response.text
     assert "mailto:" not in response.text
@@ -233,6 +236,7 @@ def test_login_page_links_providers(client: TestClient) -> None:
 def test_signed_in_navigation_follows_the_user_across_pages(client: TestClient) -> None:
     _login(client)
     token = _csrf(client)
+    github_link = 'href="https://github.com/malvavisc0/blitzid"'
     for path in ("/", "/dashboard", "/privacy", "/missing"):
         response = client.get(path)
         assert response.text.count('<header class="site-header">') == 1
@@ -241,14 +245,20 @@ def test_signed_in_navigation_follows_the_user_across_pages(client: TestClient) 
         assert 'href="/docs"' not in header
         assert 'href="/#pricing"' not in header
         assert 'href="/#faq"' not in header
-        assert 'href="https://github.com/malvavisc0/blitzid"' in header
-        assert "<span>GitHub</span>" in header
         assert 'action="/auth/logout"' in header
         assert f'name="csrf_token" value="{token}"' in header
         assert 'href="/login"' not in response.text
         assert response.headers["cache-control"] == "no-store"
         if path == "/dashboard":
             assert 'href="/dashboard" aria-current="page"' in header
+            assert github_link not in header
+            assert '<footer class="site-footer">' not in response.text
+            footer = response.text.split('<footer class="app-footer">', 1)[1]
+            assert github_link in footer
+            assert 'href="/docs">API docs</a>' in footer
+        else:
+            assert github_link in header
+            assert "<span>GitHub</span>" in header
 
     docs = client.get("/docs")
     assert docs.status_code == 200
@@ -380,6 +390,9 @@ def test_create_key_shows_plaintext_once(app: Any, client: TestClient) -> None:
     assert response.status_code == 200
     assert "shown once" in response.text
     assert response.headers["cache-control"] == "no-store"
+    head = response.text.split("</head>", 1)[0]
+    assert '<meta name="robots" content="noindex" />' in head
+    assert 'rel="canonical"' not in head and 'property="og:' not in head
     match = KEY_RE.search(response.text)
     assert match is not None
     plaintext = match.group(0)
@@ -389,6 +402,9 @@ def test_create_key_shows_plaintext_once(app: Any, client: TestClient) -> None:
         assert key.name == "Prod"
     dashboard = client.get("/dashboard")
     assert plaintext not in dashboard.text
+    head = dashboard.text.split("</head>", 1)[0]
+    assert '<meta name="robots" content="noindex" />' in head
+    assert 'rel="canonical"' not in head and 'property="og:' not in head
     assert "blz_live_" in dashboard.text
 
 
@@ -419,20 +435,24 @@ def test_dashboard_shows_endpoint_usage(app: Any, client: TestClient) -> None:
     token = _csrf(client)
     client.post("/dashboard/keys", data={"name": "Prod", "csrf_token": token})
     assert "No API calls recorded yet" in client.get("/dashboard").text
+    usage_day = utcnow().date()
     with app.state.db.session_factory() as db:
+        db.scalars(select(User)).one().created_at = datetime(2024, 5, 10, tzinfo=UTC)
         key = db.scalars(select(ApiKey)).one()
         for endpoint, requests in (("/api/analyze", 12), ("/api/barcode", 3)):
             db.add(
                 UsageEndpointDaily(
                     org_id=key.org_id,
                     api_key_id=key.id,
-                    day=utcnow().date(),
+                    day=usage_day,
                     endpoint=endpoint,
                     requests=requests,
                 )
             )
         db.commit()
     dashboard = client.get("/dashboard").text
+    assert 'Member since <time datetime="2024-05">May 2024</time>' in dashboard
+    assert usage_day.strftime("%B %Y (UTC)") in dashboard
     assert "/api/analyze" in dashboard
     assert "/api/barcode" in dashboard
     assert ">12<" in dashboard
@@ -472,6 +492,16 @@ def test_dashboard_shows_usage_without_an_empty_chart(
     dashboard = client.get("/dashboard").text
     assert 'class="usage-progress usage-progress--warning"' in dashboard
     assert "Monthly quota reached." in dashboard
+
+
+def test_enterprise_dashboard_shows_unlimited_plan_limits(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="enterprise")
+    dashboard = client.get("/dashboard")
+    assert dashboard.status_code == 200
+    assert dashboard.text.count("<dd>Unlimited</dd>") == 3
 
 
 def test_rotate_and_revoke(app: Any, client: TestClient) -> None:
@@ -566,6 +596,8 @@ def test_plan_switch_uses_stripe_instead_of_checkout(
     assert "Manage billing" in dashboard.text
     compare = client.get("/dashboard?plans=1")
     assert "Compare plans" in compare.text
+    assert "Hide plans" in compare.text
+    assert "Change plan" not in compare.text
     assert "Switch to Pro" in compare.text
     assert "Switch to Starter" not in compare.text
 
@@ -822,12 +854,25 @@ def test_local_plan_switch_keeps_billing_period_and_existing_keys(
     with app.state.db.session_factory() as db:
         period_end = db.scalars(select(Organization.current_period_end)).one()
 
-    for target in ("starter", "pro"):
+    for target, expected_limits in (
+        ("starter", ("1,000", "30", "1")),
+        ("pro", ("10,000", "120", "5")),
+    ):
         switched = client.post(
             "/billing/change-plan", data={"plan": target, "csrf_token": token}
         )
         assert "Plan changed locally" in switched.text
         assert f"<strong>{target.capitalize()}</strong>" in switched.text
+        summary = switched.text.split('aria-labelledby="current-plan">', 1)[1].split(
+            "</section>", 1
+        )[0]
+        assert "Local preview. No payment is taken." not in summary
+        for label, value in zip(
+            ("Requests / month", "Requests / minute", "Active API keys"),
+            expected_limits,
+            strict=True,
+        ):
+            assert re.search(rf"<dt>{label}</dt>\s*<dd>{value}</dd>", summary)
         if target == "starter":
             assert "2 of 1 active" in switched.text
             assert 'action="/dashboard/keys"' not in switched.text
@@ -857,7 +902,10 @@ def test_preview_cancel_requires_confirmation_and_keeps_account_and_keys(
     assert client.post("/dashboard/keys", data=data).status_code == 200
 
     confirmation = client.post("/billing/cancel", data=data)
-    assert "Cancel preview plan" in confirmation.text
+    assert "Cancel preview plan?" in confirmation.text
+    assert "API access stops immediately. Your account and keys are kept." in (
+        confirmation.text
+    )
     assert "Keep plan" in confirmation.text
     assert "Usage this month" in confirmation.text
 

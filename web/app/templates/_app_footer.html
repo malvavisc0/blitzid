@@ -1,0 +1,13 @@
+<footer class="app-footer">
+  <div class="container app-footer__inner">
+    <p>&copy; <span data-year>2026</span> BlitzID</p>
+    <nav aria-label="Footer">
+      {% if page != "login" %}
+      <a href="/docs">API docs</a>
+      {% endif %}
+      <a href="https://github.com/malvavisc0/blitzid" rel="noreferrer">{{ "GitHub repository" if page == "login" else "GitHub" }}</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+    </nav>
+  </div>
+</footer>

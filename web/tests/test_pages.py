@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from html import unescape
 from pathlib import Path
 from urllib.robotparser import RobotFileParser
 
@@ -62,6 +63,7 @@ def test_landing_renders(client: TestClient) -> None:
         'href="mailto:sales@blitzid.io?subject=BlitzID%20Enterprise"' in response.text
     )
     footer = response.text.split('<footer class="site-footer">', 1)[1]
+    assert footer.lstrip().startswith('<div class="container footer-grid">')
     assert "mailto:" not in footer
     assert 'href="/docs">Docs</a>' in footer
     assert 'href="/#pricing">Pricing</a>' in footer
@@ -84,33 +86,56 @@ def test_docs_render_the_interactive_reference(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize(
-    ("path", "title"),
-    [("/", "ID Document Extraction API | BlitzID"), ("/docs", "BlitzID API docs")],
-)
-def test_public_share_metadata(client: TestClient, path: str, title: str) -> None:
-    head = " ".join(client.get(path).text.split("</head>", 1)[0].split())
-    assert f"<title>{title}</title>" in head
-    assert f'<meta property="og:title" content="{title}"' in head
-    assert f'<link rel="canonical" href="https://blitzid.io{path}"' in head
-    assert f'<meta property="og:url" content="https://blitzid.io{path}"' in head
-    image = "https://blitzid.io/static/og.png"
-    assert f'<meta property="og:image" content="{image}"' in head
-    assert head.count('property="og:image:alt"') == 1
-    assert "a specimen passport's document number is shown as a JSON field" in head
-    if path == "/":
-        description = (
+    ("path", "title", "description"),
+    [
+        (
+            "/",
+            "ID Document Extraction API | BlitzID",
             "Extract names, document numbers, and expiry dates from passports, "
-            "ID cards, and driver's licenses as JSON. Use the hosted API or self-host."
-        )
-        assert f'name="description" content="{description}"' in head
-        assert f'property="og:description" content="{description}"' in head
+            "ID cards, and driver's licenses as JSON. Use the hosted API or self-host.",
+        ),
+        (
+            "/docs",
+            "BlitzID API docs",
+            "Get started with the BlitzID API. See authentication, request examples, "
+            "error responses, and the interactive OpenAPI reference.",
+        ),
+    ],
+)
+def test_public_share_metadata(
+    client: TestClient, path: str, title: str, description: str
+) -> None:
+    response = client.get(path, params={"ref": "share"}, headers={"host": "internal"})
+    assert response.status_code == 200
+    head = unescape(" ".join(response.text.split("</head>", 1)[0].split()))
+    assert f"<title>{title}</title>" in head
+    assert f'<meta name="description" content="{description}"' in head
+    assert f'<link rel="canonical" href="http://testserver{path}"' in head
+    assert f'<meta property="og:url" content="http://testserver{path}"' in head
+    assert 'name="robots"' not in head
+    assert '<meta name="twitter:card" content="summary_large_image"' in head
+    fields = {
+        "title": title,
+        "description": description,
+        "image": "http://testserver/static/og.png?v=2",
+        "image:alt": (
+            "BlitzID extracts a document number from a specimen passport "
+            "and returns it as JSON."
+        ),
+    }
+    for field, value in fields.items():
+        assert head.count(f'property="og:{field}" content="{value}"') == 1
+        assert head.count(f'name="twitter:{field}" content="{value}"') == 1
+    for field, value in (("type", "image/png"), ("width", "1200"), ("height", "630")):
+        assert f'property="og:image:{field}" content="{value}"' in head
 
 
 def test_share_image_is_a_large_png(client: TestClient) -> None:
-    response = client.get("/static/og.png")
+    response = client.get("/static/og.png?v=2")
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/png"
     assert response.content.startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(response.content) < 5_000_000
     assert int.from_bytes(response.content[16:20], "big") == 1200
     assert int.from_bytes(response.content[20:24], "big") == 630
 
@@ -126,14 +151,27 @@ def test_login_preview(client: TestClient) -> None:
     assert '<header class="site-header">' in header
     assert 'href="/" aria-label="BlitzID home"' in header
     assert '<nav class="nav-menu"' in header
-    assert 'href="/#pricing"' in header
+    assert 'href="/docs">API docs</a>' in header
+    assert 'href="/#pricing"' not in header
+    assert 'href="/#faq"' not in header
+    assert 'href="https://github.com/malvavisc0/blitzid"' not in header
     assert 'href="/login"' not in header
+    footer = response.text.split('<footer class="app-footer">', 1)[1]
+    assert 'href="https://github.com/malvavisc0/blitzid"' in footer
+    assert ">GitHub repository</a>" in footer
     assert 'id="login-title"' in response.text
-    assert 'href="https://blitzid.io/login"' in response.text
     assert "Sign-in isn't available on this deployment" in response.text
     assert "/auth/login/" not in response.text
-    assert '<meta name="robots" content="noindex" />' in response.text
     assert "{{" not in response.text
+
+
+@pytest.mark.parametrize("path", ["/login", "/privacy", "/terms", "/missing"])
+def test_unindexed_pages_omit_share_metadata(client: TestClient, path: str) -> None:
+    head = client.get(path).text.split("</head>", 1)[0]
+    assert '<meta name="robots" content="noindex" />' in head
+    assert 'rel="canonical"' not in head
+    assert 'property="og:' not in head
+    assert 'name="twitter:' not in head
 
 
 def test_crawlers_can_read_the_login_noindex(client: TestClient) -> None:

@@ -2,10 +2,6 @@
 
 {% block title %}{% if rotated %}Key rotated{% else %}API key created{% endif %} | BlitzID{% endblock %}
 {% block description %}Store your new BlitzID API key.{% endblock %}
-{% block canonical %}https://blitzid.io/dashboard{% endblock %}
-{% block meta %}    <meta name="robots" content="noindex" />
-{% endblock %}
-{% block social %}{% endblock %}
 
 {% block body_class %}app-page{% endblock %}
 
@@ -42,5 +38,5 @@
       </div>
     </main>
 
-{% include "_footer.html" %}
+{% include "_app_footer.html" %}
 {% endblock %}

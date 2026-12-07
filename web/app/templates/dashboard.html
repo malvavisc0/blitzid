@@ -2,34 +2,46 @@
 
 {% block title %}Dashboard | BlitzID{% endblock %}
 {% block description %}Your BlitzID usage, API keys, and plan.{% endblock %}
-{% block canonical %}https://blitzid.io/dashboard{% endblock %}
-{% block meta %}    <meta name="robots" content="noindex" />
-{% endblock %}
-{% block social %}{% endblock %}
 
 {% block body_class %}app-page{% endblock %}
 
 {% macro billing_button(quiet=false) %}
 <form method="post" action="/billing/portal">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-  <button class="button {{ 'button--ghost' if quiet else 'button--secondary' }}" type="submit">Manage billing</button>
+  <button class="button {{ 'button--ghost' if quiet else 'button--primary' }}" type="submit">Manage billing</button>
 </form>
+{% endmacro %}
+
+{% macro plan_limits(plan, summary=false) %}
+{% set features = [
+  ("Requests / month", plan.request_quota),
+  ("Requests / minute", plan.requests_per_minute),
+  ("Active API keys", plan.max_keys)
+] %}
+<dl class="plan-limits{% if summary %} plan-limits--summary{% endif %}">
+  {% for label, value in features %}
+  <div>
+    <dt>{{ label }}</dt>
+    <dd>{{ "Unlimited" if value is none else "{:,}".format(value) }}</dd>
+  </div>
+  {% endfor %}
+</dl>
 {% endmacro %}
 
 {% block body %}
 
     <main id="main" class="app-main">
-      <div class="container">
+      <div class="container dashboard-layout">
         <div class="app-heading">
           <div class="app-heading__id">
             {% if user.avatar_url %}
-            <img class="app-heading__avatar" src="{{ user.avatar_url }}" width="36" height="36" alt="" />
+            <img class="app-heading__avatar" src="{{ user.avatar_url }}" width="40" height="40" alt="" />
             {% else %}
             <span class="app-heading__avatar app-heading__avatar--initials" aria-hidden="true">{{ (org.name or "?")[:1] | upper }}</span>
             {% endif %}
             <h1>{{ org.name }}</h1>
           </div>
-          <p class="app-heading__meta">{{ month_label }}</p>
+          <p class="app-heading__meta">Member since <time datetime="{{ user.created_at.strftime('%Y-%m') }}">{{ user.created_at.strftime('%B %Y') }}</time></p>
         </div>
 
         {% if error_message %}
@@ -62,11 +74,14 @@
             {% endif %}
             {% if used %}
             {% set peak = usage_series | max %}
-            <div class="usage-chart" role="img" aria-label="Daily requests this month">
-              {% for count in usage_series %}
-              <span class="usage-bar" style="--h: {{ (count / peak * 100) | round(1) }}%; --i: {{ loop.index0 }}" title="Day {{ loop.index }}: {{ count }} requests"></span>
-              {% endfor %}
-            </div>
+            <figure class="usage-trend">
+              <div class="usage-chart" role="img" aria-label="Daily requests this month">
+                {% for count in usage_series %}
+                <span class="usage-bar" style="--h: {{ (count / peak * 100) | round(1) }}%; --i: {{ loop.index0 }}" title="Day {{ loop.index }}: {{ count }} requests"></span>
+                {% endfor %}
+              </div>
+              <figcaption class="app-meta">Daily requests</figcaption>
+            </figure>
             {% endif %}
           </section>
           {% endif %}
@@ -97,26 +112,29 @@
             <p class="app-note">
               <a href="mailto:hello@blitzid.io">Contact support</a> to restore API access.
             </p>
-            {% elif local_billing %}
-            <p class="app-note">Local preview. No payment is taken.</p>
-            {% elif period_end and not cancel_at %}
+            {% elif period_end and not cancel_at and not local_billing %}
             <p class="app-note">Billing period ends <time datetime="{{ period_end.date().isoformat() }}">{{ period_end.strftime("%b %d, %Y") }}</time></p>
             {% endif %}
+            {% if limits and entitled and not confirming_preview_cancellation %}
+            {{ plan_limits(limits, summary=true) }}
+            {% endif %}
+            {% set show_change_plan = can_switch_plan and not comparing_plans %}
             {% if confirming_preview_cancellation %}
-            <div id="cancel-plan" tabindex="-1">
-              <p class="app-note">This ends your preview plan immediately. Your account and keys won't be deleted.</p>
-              <div class="row-actions preview-cancellation__actions">
+            <div class="preview-cancellation">
+              <h3 id="cancel-plan" tabindex="-1">Cancel preview plan?</h3>
+              <p class="app-note">API access stops immediately. Your account and keys are kept.</p>
+              <div class="row-actions">
+                <a class="button button--secondary" href="/dashboard#current-plan">Keep plan</a>
                 <form method="post" action="/billing/cancel">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                  <button class="button button--danger" type="submit" name="confirm_preview" value="true">Cancel preview plan</button>
+                  <button class="button button--danger-solid" type="submit" name="confirm_preview" value="true">Cancel preview plan</button>
                 </form>
-                <a class="button button--ghost" href="/dashboard#current-plan">Keep plan</a>
               </div>
             </div>
-            {% elif can_switch_plan or can_manage_billing or can_cancel_plan or org.plan == "enterprise" %}
+            {% elif show_change_plan or can_manage_billing or can_cancel_plan or org.plan == "enterprise" %}
             <div class="row-actions app-panel__actions">
-              {% if can_switch_plan %}
-              <a class="button button--secondary" href="{% if not comparing_plans %}/dashboard?plans=1{% endif %}#plan-options">Change plan</a>
+              {% if show_change_plan %}
+              <a class="button button--soft" href="/dashboard?plans=1#plan-options">Change plan</a>
               {% endif %}
               {% if can_manage_billing %}
               {{ billing_button(quiet=can_switch_plan) }}
@@ -125,11 +143,11 @@
               {% endif %}
               {% if can_cancel_plan %}
                 {% if local_billing %}
-                <a class="button button--danger" href="/dashboard?cancel=1#cancel-plan">Cancel plan</a>
+                <a class="button button--danger button--danger-quiet" href="/dashboard?cancel=1#cancel-plan">Cancel plan</a>
                 {% else %}
                 <form method="post" action="/billing/cancel">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                  <button class="button button--danger" type="submit">Cancel plan</button>
+                  <button class="button button--danger button--danger-quiet" type="submit">Cancel plan</button>
                 </form>
                 {% endif %}
               {% endif %}
@@ -140,14 +158,15 @@
         {% endif %}
 
         {% if comparing_plans or (can_checkout and not awaiting_checkout) %}
-        <section class="plan-options" id="plan-options" aria-labelledby="plans-title" tabindex="-1">
+        <section class="plan-options" aria-labelledby="plan-options">
           <div class="app-panel__head">
             <div>
-              <h2 id="plans-title">{{ "Compare plans" if comparing_plans else "Choose a plan" }}</h2>
+              <h2 id="plan-options"{% if comparing_plans %} tabindex="-1"{% endif %}>{{ "Compare plans" if comparing_plans else "Choose a plan" }}</h2>
               <p class="app-note">
                 {% if org.subscription_status == "canceled" and can_manage_billing %}Your previous plan has ended. Choose a plan to restore API access.
-                {% elif local_billing %}Local preview. No payment is taken.
-                {% elif comparing_plans %}Stripe shows any price adjustment before you confirm.
+                {% elif comparing_plans %}
+                  {{ "Plan changes take effect immediately in this preview." if local_billing else "Stripe shows any price adjustment before you confirm." }}
+                {% elif local_billing %}Choose a monthly plan to get API access. No payment is taken in this preview.
                 {% else %}Choose a monthly plan to get API access. Cancel anytime in Stripe.{% endif %}
               </p>
             </div>
@@ -161,21 +180,16 @@
             {% for id, plan in plans.items() %}
             {% set is_current = comparing_plans and id == org.plan %}
             <article class="plan-card{% if is_current %} plan-card--current{% elif id == 'pro' %} plan-card--pro{% endif %}" aria-labelledby="plan-{{ id }}">
-              <div class="plan-card__head">
-                <h3 id="plan-{{ id }}">{{ id | capitalize }}</h3>
-                {% if is_current %}<span class="status status--on">Current plan</span>{% endif %}
-              </div>
+              <h3 id="plan-{{ id }}">{{ id | capitalize }}</h3>
               <p class="app-metric"><strong>${{ plan.monthly_price_usd }}</strong> / month</p>
-              <ul>
-                <li>{{ "{:,}".format(plan.request_quota) }} requests / month</li>
-                <li>{{ plan.requests_per_minute }} requests / minute</li>
-                <li>{{ plan.max_keys }} active API {{ "key" if plan.max_keys == 1 else "keys" }}</li>
-              </ul>
-              {% if not is_current %}
-              <form method="post" action="{{ '/billing/change-plan' if comparing_plans else '/billing/checkout' }}">
+              {{ plan_limits(plan) }}
+              {% if is_current %}
+              <div class="plan-card__action"><p class="plan-card__current">Current plan</p></div>
+              {% else %}
+              <form class="plan-card__action" method="post" action="{{ '/billing/change-plan' if comparing_plans else '/billing/checkout' }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                 <input type="hidden" name="plan" value="{{ id }}" />
-                <button class="button {{ 'button--primary' if comparing_plans or id == 'pro' else 'button--secondary' }}" type="submit">{{ "Switch to" if comparing_plans else "Choose" }} {{ id | capitalize }}</button>
+                <button class="button button--block {{ 'button--primary' if id == 'pro' else 'button--secondary' }}" type="submit">{{ "Switch to" if comparing_plans else "Choose" }} {{ id | capitalize }}</button>
               </form>
               {% endif %}
             </article>
@@ -195,13 +209,18 @@
           <div class="app-panel__head">
             <h2 id="keys-title">API keys</h2>
             <div class="app-meta row-actions">
+              {% if entitled or active_keys %}
               <span>{{ active_keys }}{% if max_keys is not none %} of {{ max_keys }}{% endif %} {{ "suspended" if not entitled else "active" }}</span>
+              {% endif %}
               <a href="/docs">API docs</a>
             </div>
           </div>
 
           {% if not entitled %}
-          <p class="empty-state">Without an active plan, keys are suspended and API requests return 403. They work again when you subscribe.</p>
+          <p class="empty-state">
+            {% if active_keys %}Your keys are suspended. API requests return 403 until your plan is active again.
+            {% else %}An active plan is required to create API keys.{% endif %}
+          </p>
           {% elif at_key_limit %}
           <p class="empty-state">
             {% if active_keys > max_keys %}You're over your plan's key limit. Revoke extra keys or let rotating keys expire before adding more.
@@ -220,7 +239,7 @@
 
           {% if keys %}
           <div class="table-wrap">
-            <table class="app-table">
+            <table class="app-table app-table--keys" aria-labelledby="keys-title">
               <thead>
                 <tr>
                   <th scope="col">Name</th>
@@ -234,7 +253,10 @@
               <tbody>
                 {% for row in keys %}
                 <tr{% if not row.active %} class="app-table__row--inactive"{% endif %}>
-                  <td>{{ row.key.name }}</td>
+                  <td>
+                    {{ row.key.name }}
+                    <code class="app-table__key-prefix"><span class="visually-hidden">Key prefix: </span>{{ row.key.prefix }}…</code>
+                  </td>
                   <td><code>blz_live_{{ row.key.prefix }}…</code></td>
                   <td><code>{{ row.key.created_at.strftime("%Y-%m-%d") }}</code></td>
                   <td><code>{{ row.last_used.strftime("%Y-%m-%d %H:%M") if row.last_used else "—" }}</code></td>
@@ -260,31 +282,34 @@
               </tbody>
             </table>
           </div>
-          {% else %}
-          <p class="empty-state">{{ "No keys yet." if not entitled else "No keys yet. Create one above." }}</p>
+          {% elif entitled %}
+          <p class="empty-state">No keys yet. Create one above.</p>
           {% endif %}
         </section>
 
         <section class="app-panel" aria-labelledby="endpoints-title">
           <div class="app-panel__head">
             <h2 id="endpoints-title">Endpoints this month</h2>
-            <div class="app-meta">Month to date</div>
+            <div class="app-meta">{{ month_label }} (UTC)</div>
           </div>
           {% if endpoint_usage %}
           <div class="table-wrap">
-            <table class="app-table">
+            <table class="app-table" aria-labelledby="endpoints-title">
               <thead>
                 <tr>
                   <th scope="col">Endpoint</th>
-                  <th scope="col"><span class="visually-hidden">Share</span></th>
                   <th scope="col">Requests</th>
                 </tr>
               </thead>
               <tbody>
                 {% for row in endpoint_usage %}
                 <tr>
-                  <td><code>{{ row.endpoint }}</code></td>
-                  <td class="ep-share"><span class="ep-bar" style="--w: {{ (row.requests / endpoint_usage[0].requests * 100) | round(1) }}%"></span></td>
+                  <td>
+                    <div class="endpoint-usage">
+                      <code>{{ row.endpoint }}</code>
+                      <span class="ep-bar" aria-hidden="true" style="--w: {{ (row.requests / endpoint_usage[0].requests * 100) | round(1) }}%"></span>
+                    </div>
+                  </td>
                   <td><code class="ep-count">{{ "{:,}".format(row.requests) }}</code></td>
                 </tr>
                 {% endfor %}
@@ -298,5 +323,5 @@
       </div>
     </main>
 
-{% include "_footer.html" %}
+{% include "_app_footer.html" %}
 {% endblock %}

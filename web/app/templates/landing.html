@@ -356,7 +356,7 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
                 <li>{{ plan.requests_per_minute }} requests / minute</li>
                 <li>{{ "Priority email support" if plan_id == "pro" else "Email support" }}</li>
               </ul>
-              <a class="button button--{{ 'primary' if plan_id == 'pro' else 'secondary' }} button--block" href="{{ '/dashboard?plans=1#plan-options' if signed_in else '/login' }}">{{ "View plans" if signed_in else "Choose " ~ (plan_id | capitalize) }}</a>
+               <a class="button button--{{ 'soft' if plan_id == 'pro' else 'secondary' }} button--block" href="{{ '/dashboard?plans=1#plan-options' if signed_in else '/login' }}">{{ "View plans" if signed_in else "Choose " ~ (plan_id | capitalize) }}</a>
             </article>
             {% endfor %}
 

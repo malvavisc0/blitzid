@@ -1,11 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}{{ status }} — Page not found | BlitzID{% endblock %}
+{% block title %}{{ status }}: {{ message }} | BlitzID{% endblock %}
 {% block description %}{{ message }}{% endblock %}
-{% block canonical %}https://blitzid.io/{% endblock %}
-{% block meta %}    <meta name="robots" content="noindex" />
-{% endblock %}
-{% block social %}{% endblock %}
 
 {% block body_class %}error-page{% endblock %}
 

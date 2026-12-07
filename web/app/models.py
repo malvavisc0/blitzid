@@ -135,6 +135,21 @@ class UsageDaily(Base):
     requests: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
+class UsageEndpointDaily(Base):
+    __tablename__ = "usage_endpoint_daily"
+    __table_args__ = (Index("ix_usage_endpoint_daily_org_day", "org_id", "day"),)
+
+    org_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True
+    )
+    api_key_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    endpoint: Mapped[str] = mapped_column(String(120), primary_key=True)
+    requests: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     __table_args__ = (Index("ix_audit_log_org_created", "org_id", "created_at"),)

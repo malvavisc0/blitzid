@@ -35,6 +35,11 @@ _KEY_PREFIX = "blz_live_"
 _MISS_CACHE_SECONDS = 30
 _LOOKUP_LIMIT_PER_MINUTE = 1200
 
+# Polling a job is part of the submit-poll-claim contract, not billable work:
+# these endpoints consume no quota and are never recorded as usage. They stay
+# rate limited as the anti-abuse dial.
+UNMETERED_ENDPOINTS = frozenset({"/api/jobs/{job_id}"})
+
 #: Monthly request quota and per-minute rate limit per plan (``None`` =
 #: unlimited). Enforced here; mirrored for display by the web dashboard.
 PLAN_LIMITS: dict[str, tuple[int | None, int | None]] = {
@@ -142,9 +147,14 @@ class PostgresApiAuth:
         return True
 
     def authenticate_and_enforce(
-        self, authorization: str | None
+        self, authorization: str | None, charge_quota: bool = True
     ) -> tuple[dict[str, Any], datetime] | None:
         """Authenticate a key and enforce plan, rate, and quota limits.
+
+        Args:
+            authorization: The raw ``Authorization`` header value.
+            charge_quota: Whether the request consumes the monthly quota.
+                Free endpoints (job polling) pass False.
 
         Returns:
             The cached key record and request time when the key is valid,
@@ -157,18 +167,7 @@ class PostgresApiAuth:
         """
         prefix, secret = parse_authorization(authorization)
         now = datetime.now(UTC)
-        record = self._cache_get(prefix)
-        if record is None:
-            if self._cache_is_missing(prefix):
-                raise _invalid()
-            self._allow_lookup(now)
-            record = self._lookup(prefix)
-            if record is None:
-                self._cache_mark_missing(prefix)
-                raise _invalid()
-            self._cache_set(prefix, record)
-        if record is None:
-            raise _invalid()
+        record = self._resolve_record(prefix, now)
         expected = str(record.get("secret_hash", ""))
         if not hmac.compare_digest(_hash_secret(secret), expected):
             raise _invalid()
@@ -180,8 +179,30 @@ class PostgresApiAuth:
         if not _entitled(record, now):
             raise SaasError(403, "plan_required", "An active plan is required.")
         quota, per_minute = PLAN_LIMITS[str(record["plan"])]
+        if not charge_quota:
+            quota = None
         self._enforce_limits(record, quota, per_minute, now)
         return record, now
+
+    def _resolve_record(self, prefix: str, now: datetime) -> dict[str, Any]:
+        """Return the cached key record, looking it up once on a miss.
+
+        Raises:
+            SaasError: ``401`` when the key is unknown or negatively
+                cached.
+        """
+        record = self._cache_get(prefix)
+        if record is not None:
+            return record
+        if self._cache_is_missing(prefix):
+            raise _invalid()
+        self._allow_lookup(now)
+        record = self._lookup(prefix)
+        if record is None:
+            self._cache_mark_missing(prefix)
+            raise _invalid()
+        self._cache_set(prefix, record)
+        return record
 
     def _lookup(self, prefix: str) -> dict[str, Any] | None:
         try:
@@ -306,6 +327,10 @@ class PostgresApiAuth:
                 used = self._redis.incr(quota_key)
                 if used == 1:
                     self._redis.expire(quota_key, 35 * 24 * 3600)
+                    persisted = self._month_requests(org_id, now)
+                    if persisted > 1:
+                        self._redis.set(quota_key, persisted, ex=35 * 24 * 3600)
+                        used = persisted
                 if used > quota:
                     next_month = (now.replace(day=1) + timedelta(days=32)).replace(
                         day=1
@@ -324,7 +349,31 @@ class PostgresApiAuth:
                 "Rate limiting is temporarily unavailable.",
             ) from exc
 
-    def record_usage(self, record: dict[str, Any], now: datetime) -> None:
+    def _month_requests(self, org_id: str, now: datetime) -> int:
+        """Persistent month-to-date request count used to seed the quota."""
+        month_start = now.date().replace(day=1)
+        try:
+            with (
+                self._pool.connection() as conn,
+                conn.cursor(row_factory=self._dict_row) as cur,
+            ):
+                cur.execute(
+                    """
+                        SELECT COALESCE(SUM(requests), 0) AS total
+                        FROM usage_daily
+                        WHERE org_id = %s::uuid AND day >= %s
+                        """,
+                    (org_id, month_start),
+                )
+                row = cur.fetchone()
+        except Exception as exc:
+            _LOG.warning("usage rehydration failed: %s", exc)
+            return 1
+        return int((row or {}).get("total") or 1)
+
+    def record_usage(
+        self, record: dict[str, Any], now: datetime, endpoint: str = ""
+    ) -> None:
         try:
             with self._pool.connection() as conn, conn.cursor() as cur:
                 cur.execute(
@@ -351,6 +400,23 @@ class PostgresApiAuth:
                 )
         except Exception as exc:
             _LOG.warning("usage recording failed: %s", exc)
+        if not endpoint:
+            return
+        try:
+            with self._pool.connection() as conn, conn.cursor() as cur:
+                cur.execute(
+                    """
+                        INSERT INTO usage_endpoint_daily
+                            (org_id, api_key_id, day, endpoint, requests)
+                        VALUES (%s::uuid, %s::uuid, %s, %s, 1)
+                        ON CONFLICT (org_id, api_key_id, day, endpoint)
+                        DO UPDATE SET
+                            requests = usage_endpoint_daily.requests + 1
+                        """,
+                    (record["org_id"], record["key_id"], now.date(), endpoint),
+                )
+        except Exception as exc:
+            _LOG.warning("endpoint usage recording failed: %s", exc)
 
 
 def build_api_auth(database_url: str, redis_url: str) -> PostgresApiAuth:
@@ -381,6 +447,10 @@ def require_api_key(
         raise SaasError(
             503, "auth_unavailable", "Authentication is temporarily unavailable."
         )
-    usage = resolver.authenticate_and_enforce(authorization)
-    if usage is not None:
-        background.add_task(resolver.record_usage, *usage)
+    route = request.scope.get("route")
+    endpoint = getattr(route, "path", "")
+    metered = endpoint not in UNMETERED_ENDPOINTS
+    usage = resolver.authenticate_and_enforce(authorization, charge_quota=metered)
+    if usage is not None and metered:
+        record, now = usage
+        background.add_task(resolver.record_usage, record, now, endpoint)

@@ -33,8 +33,12 @@ class FakeAuth:
     def __init__(self, error: SaasError | None = None, ready: bool = True) -> None:
         self.error = error
         self.ready_value = ready
+        self.charge_flags: list[bool] = []
 
-    def authenticate_and_enforce(self, authorization: str | None) -> None:
+    def authenticate_and_enforce(
+        self, authorization: str | None, charge_quota: bool = True
+    ) -> None:
+        self.charge_flags.append(charge_quota)
         if self.error is not None:
             raise self.error
         if authorization != VALID_KEY:
@@ -116,15 +120,18 @@ def test_auth_unavailable_fails_closed(auth_client: TestClient) -> None:
 class UsageFakeAuth(FakeAuth):
     def __init__(self) -> None:
         super().__init__()
-        self.recorded: list[tuple[dict[str, Any], datetime]] = []
+        self.recorded: list[tuple[dict[str, Any], datetime, str]] = []
 
     def authenticate_and_enforce(
-        self, authorization: str | None
+        self, authorization: str | None, charge_quota: bool = True
     ) -> tuple[dict[str, Any], datetime]:
+        self.charge_flags.append(charge_quota)
         return {"key_id": "key_id"}, datetime(2027, 1, 1, tzinfo=UTC)
 
-    def record_usage(self, record: dict[str, Any], now: datetime) -> None:
-        self.recorded.append((record, now))
+    def record_usage(
+        self, record: dict[str, Any], now: datetime, endpoint: str = ""
+    ) -> None:
+        self.recorded.append((record, now, endpoint))
 
 
 def test_usage_is_recorded_after_the_response(auth_client: TestClient) -> None:
@@ -134,7 +141,13 @@ def test_usage_is_recorded_after_the_response(auth_client: TestClient) -> None:
         "/api/liveness/challenge", headers={"Authorization": VALID_KEY}
     )
     assert response.status_code == 200
-    assert fake.recorded == [({"key_id": "key_id"}, datetime(2027, 1, 1, tzinfo=UTC))]
+    assert fake.recorded == [
+        (
+            {"key_id": "key_id"},
+            datetime(2027, 1, 1, tzinfo=UTC),
+            "/api/liveness/challenge",
+        )
+    ]
 
 
 def test_authorization_parsing() -> None:
@@ -288,3 +301,39 @@ def test_web_entitlement_matches_api_enforcement() -> None:
                 assert _entitled(record, now) == web.entitled(
                     status, cancel_at, grace, now
                 ), (status, cancel_at, grace)
+
+
+def test_quota_rehydrates_from_persistent_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolver = object.__new__(_auth.PostgresApiAuth)
+    resolver._redis = fakeredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr(resolver, "_month_requests", lambda org_id, now: 42)
+    now = datetime(2027, 1, 5, tzinfo=UTC)
+    record = {"key_id": "key-1", "org_id": "org-1"}
+    resolver._enforce_limits(record, quota=50, per_minute=None, now=now)
+    assert resolver._redis.get("quota:org-1:202701") == "42"
+    resolver._enforce_limits(record, quota=50, per_minute=None, now=now)
+    assert resolver._redis.get("quota:org-1:202701") == "43"
+
+    monkeypatch.setattr(resolver, "_month_requests", lambda org_id, now: 60)
+    with pytest.raises(SaasError) as exc:
+        resolver._enforce_limits(
+            {"key_id": "key-2", "org_id": "org-2"}, quota=50, per_minute=None, now=now
+        )
+    assert exc.value.code == "quota_exceeded"
+
+
+def test_job_polling_is_free_and_unrecorded(auth_client: TestClient) -> None:
+    fake = UsageFakeAuth()
+    auth_client.app.state.api_auth = fake
+    response = auth_client.get(
+        "/api/jobs/some-job", headers={"Authorization": VALID_KEY}
+    )
+    assert response.status_code in {200, 404, 410}
+    assert fake.recorded == []
+    assert fake.charge_flags == [False]
+
+    auth_client.post("/api/liveness/challenge", headers={"Authorization": VALID_KEY})
+    assert len(fake.recorded) == 1
+    assert fake.charge_flags == [False, True]

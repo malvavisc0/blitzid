@@ -17,6 +17,24 @@ All notable changes to this project will be documented in this file.
   for Docker. The API disables request-time downloads by default and
   returns `503` when the fallback is required but its weights are
   missing; set `BLITZID_API_CROP_ALLOW_DOWNLOADS=1` to opt in.
+- Hosted API calls are metered per endpoint (route templates only), and
+  the dashboard shows an "Endpoints this month" table with share bars.
+  Backed by the new `usage_endpoint_daily` table.
+- The dashboard heading shows the OAuth avatar with an initials
+  fallback and the current month.
+
+### Changed
+
+- Job status polling (`GET /api/jobs/{job_id}`) consumes no quota and is
+  not recorded as usage: monthly quotas now cover only the endpoints that
+  do work (analyze, crop, verify, liveness). Polling stays rate limited.
+- Every response now carries a `Content-Security-Policy`; the docs page's
+  inline bootstrap script moved to `/static/docs.js` so `script-src`
+  stays `'self'`.
+- Dashboard polish: HTML usage bars, slim left-accent alerts, keys panel
+  states (empty/limit/suspended) render where the create form would be,
+  site footer on app pages, and keys stay visible with a "Suspended"
+  status while a plan lapses.
 
 ### Fixed
 
@@ -31,6 +49,10 @@ All notable changes to this project will be documented in this file.
 - Deep DocAligner quads must be convex before they are warped, and
   aspect plausibility is checked from corner geometry before any
   full-resolution warp.
+- The monthly quota counter rehydrates from persisted usage after a
+  Redis restart, so a cache flush can no longer silently reset quotas.
+- Key creation and rotation serialize on an organization row lock, so
+  concurrent requests cannot exceed the plan's active-key limit.
 
 ## [0.5.0] - 2026-11-24
 

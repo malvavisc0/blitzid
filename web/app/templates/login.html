@@ -7,8 +7,10 @@
 {% endblock %}
 {% block social %}{% endblock %}
 
+{% block body_class %}login-page{% endblock %}
+
 {% block body %}
-    <main id="main" class="app-main login-main">
+    <main id="main" class="login-main">
       <div class="container">
         <section class="app-panel login-panel" aria-labelledby="login-title">
           <div class="app-heading">
@@ -49,8 +51,7 @@
           <p class="app-note">Your workspace is created on first sign-in.</p>
           <p class="login-legal">By continuing, you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
           {% else %}
-          <p class="app-note">Sign-in isn't available on this deployment.</p>
-          <p class="app-note"><a href="/docs">The API docs</a> don't need an account.</p>
+          <p class="app-note">Sign-in isn't available on this deployment. <a href="/docs">The API docs</a> don't need an account.</p>
           {% endif %}
         </section>
       </div>

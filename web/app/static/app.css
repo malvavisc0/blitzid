@@ -1433,7 +1433,49 @@ a:hover {
 }
 
 .app-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px var(--sp-3);
   margin-bottom: var(--sp-3);
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.app-heading__id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.app-heading__avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  object-fit: cover;
+}
+
+.app-heading__avatar--initials {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--tint);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.app-heading__meta {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.02em;
 }
 
 .app-kicker {
@@ -1449,7 +1491,7 @@ a:hover {
 .app-heading h1 {
   margin: 0;
   font-family: var(--font-body);
-  font-size: clamp(1.75rem, 3.5vw, 2.5rem);
+  font-size: clamp(1.375rem, 2.2vw, 1.75rem);
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.15;
@@ -1537,8 +1579,9 @@ a:hover {
 
 .app-alert {
   margin: 0 0 var(--sp-3);
-  padding: 12px 14px;
-  border: 1px solid var(--border-strong);
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--muted);
@@ -1546,7 +1589,8 @@ a:hover {
 }
 
 .app-alert--error {
-  border-color: var(--danger);
+  border-color: var(--danger-soft);
+  border-left-color: var(--danger);
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -1586,11 +1630,21 @@ a:hover {
   color: var(--success-strong);
 }
 
+.app-alert--ok {
+  border-color: var(--success-soft);
+  border-left-color: var(--success);
+}
+
 .status--warning,
 .app-alert--warning {
   border-color: var(--warning);
   background: var(--warning-soft);
   color: var(--warning);
+}
+
+.app-alert--warning {
+  border-color: var(--warning-soft);
+  border-left-color: var(--warning);
 }
 
 .table-wrap {
@@ -1638,6 +1692,10 @@ a:hover {
 
 .app-table tr:last-child td {
   border-bottom: 0;
+}
+
+.app-table tbody tr:hover td {
+  background: var(--tint);
 }
 
 .app-table__row--inactive td {
@@ -1720,10 +1778,10 @@ a:hover {
 
 .usage-progress {
   width: 100%;
-  height: 6px;
+  height: 8px;
   margin-top: 12px;
   border-radius: 999px;
-  background: var(--border);
+  background: color-mix(in srgb, var(--border-strong) 55%, transparent);
   overflow: hidden;
 }
 
@@ -1739,22 +1797,23 @@ a:hover {
 }
 
 .usage-chart {
-  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
   height: 44px;
   margin-top: var(--sp-2);
+  border-bottom: 1px solid var(--border-strong);
 }
 
-.usage-chart .bar {
-  fill: var(--data-on-light);
+.usage-bar {
+  flex: 1;
+  height: var(--h, 0%);
+  border-radius: 2px 2px 0 0;
+  background: var(--data-on-light);
 }
 
-.usage-chart .bar:hover {
-  fill: var(--ink);
-}
-
-.usage-chart .base {
-  stroke: var(--border-strong);
-  stroke-width: 1;
+.usage-bar:hover {
+  background: var(--ink);
 }
 
 .key-display {
@@ -1784,9 +1843,9 @@ a:hover {
 
 .empty-state {
   margin: 0;
-  padding: var(--sp-2);
-  border: 1px dashed var(--border-strong);
+  padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-sm);
+  background: var(--tint);
   color: var(--muted);
   font-size: var(--fs-sm);
 }
@@ -1858,17 +1917,64 @@ a:hover {
 
 /* Login */
 
+body.login-page {
+  display: flex;
+  min-height: 100svh;
+  flex-direction: column;
+}
+
 .login-main {
-  padding-top: clamp(var(--sp-4), 8vh, var(--sp-8));
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  padding: var(--sp-6) 0;
+  overflow: hidden;
+  background:
+    linear-gradient(var(--ink), transparent 160px),
+    radial-gradient(ellipse at top right, var(--ink-3), var(--ink) 66%);
+  color: var(--paper);
+}
+
+.login-main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(52% 60% at 76% 38%, rgb(242 255 85 / 7%), transparent 72%),
+    linear-gradient(rgb(243 246 251 / 1.5%) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(243 246 251 / 1.5%) 1px, transparent 1px);
+  background-size: auto, 36px 36px, 36px 36px;
+  pointer-events: none;
+}
+
+.login-main .container {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
 }
 
 .login-panel {
+  width: 100%;
   max-width: 440px;
   margin-inline: auto;
+  padding: var(--sp-4);
+  border-color: transparent;
+  color: var(--text);
+  box-shadow: 0 24px 64px rgb(4 8 18 / 45%);
 }
 
 .login-panel h1 {
   font-size: 2rem;
+}
+
+@media (pointer: coarse) {
+  .nav-menu a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }
 
 .login-providers {
@@ -2201,8 +2307,8 @@ a:hover {
   inset: 0;
   background:
     radial-gradient(52% 60% at 76% 38%, rgb(242 255 85 / 7%), transparent 72%),
-    linear-gradient(rgb(243 246 251 / 3%) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(243 246 251 / 3%) 1px, transparent 1px);
+    linear-gradient(rgb(243 246 251 / 1.5%) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(243 246 251 / 1.5%) 1px, transparent 1px);
   background-size: auto, 36px 36px, 36px 36px;
   pointer-events: none;
 }
@@ -2268,11 +2374,10 @@ a:hover {
     animation: fill-grow 900ms var(--ease-out-expo) both;
   }
 
-  .usage-chart .bar {
-    transform-box: fill-box;
+  .usage-bar {
     transform-origin: bottom;
-    animation: bar-rise 520ms var(--ease-out-expo) both;
-    animation-delay: calc(var(--i, 0) * 18ms);
+    animation: bar-rise 520ms var(--ease-out-expo) backwards;
+    animation-delay: calc(var(--i) * 18ms);
   }
 
   @supports (animation-timeline: view()) {
@@ -2429,4 +2534,22 @@ a:hover {
     animation-duration: 280ms;
     animation-timing-function: var(--ease-out-expo);
   }
+}
+
+.ep-share {
+  width: 42%;
+}
+
+.ep-bar {
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background:
+    linear-gradient(var(--data-on-light), var(--data-on-light)) 0 / var(--w, 0%) 100%
+      no-repeat,
+    var(--tint);
+}
+
+.ep-count {
+  font-weight: 600;
 }

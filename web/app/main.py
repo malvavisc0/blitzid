@@ -21,6 +21,22 @@ from app.routes import billing as billing_routes
 from app.routes import dashboard, docs, pages, webhooks
 from app.templating import render_page
 
+# Avatar images come from the OAuth providers' CDNs; inline styles cover the
+# template-bound chart bars and the docs bundle's injected theme CSS.
+_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: https://avatars.githubusercontent.com "
+    "https://*.googleusercontent.com; "
+    "font-src 'self'; "
+    "connect-src 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "object-src 'none'"
+)
+
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the site with optional settings (tests inject their own)."""
@@ -91,8 +107,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Referrer-Policy", "strict-origin-when-cross-origin"
         )
         response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Content-Security-Policy", _CSP)
         if request.url.path.startswith(("/login", "/dashboard", "/billing", "/auth")):
             response.headers["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     @app.exception_handler(auth.NotAuthenticated)

@@ -443,7 +443,9 @@ Self-hosted deployments leave API-key authentication off and should run the API
 behind their own auth proxy or a trusted network boundary. Hosted deployments
 set `BLITZID_API_AUTH_REQUIRED=1` and `BLITZID_SAAS_DATABASE_URL`, which enables
 Bearer keys, plan checks, rate limits, and monthly quotas; the website's
-dashboard creates and rotates those keys.
+dashboard creates and rotates those keys. Job status polling
+(`GET /api/jobs/{id}`) is free: it consumes no quota and is not recorded
+as usage.
 
 All public symbols are exported from [`blitzid`](src/blitzid/__init__.py).
 

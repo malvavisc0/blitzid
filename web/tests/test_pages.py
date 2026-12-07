@@ -73,8 +73,11 @@ def test_docs_render_the_interactive_reference(client: TestClient) -> None:
     response = client.get("/docs")
     assert response.status_code == 200
     assert "/static/scalar.js" in response.text
-    assert 'url: "/openapi.json"' in response.text
-    assert 'showDeveloperTools: "never"' in response.text
+    assert 'src="/static/docs.js"' in response.text
+    docs_js = client.get("/static/docs.js")
+    assert docs_js.status_code == 200
+    assert 'url: "/openapi.json"' in docs_js.text
+    assert 'showDeveloperTools: "never"' in docs_js.text
     assert '<header class="site-header">' not in response.text
     assert 'class="skip-link"' not in response.text
     assert "{{" not in response.text
@@ -122,7 +125,8 @@ def test_login_preview(client: TestClient) -> None:
     header = response.text.split("</header>", 1)[0]
     assert '<header class="site-header">' in header
     assert 'href="/" aria-label="BlitzID home"' in header
-    assert '<nav class="nav-menu"' not in header
+    assert '<nav class="nav-menu"' in header
+    assert 'href="/#pricing"' in header
     assert 'href="/login"' not in header
     assert 'id="login-title"' in response.text
     assert 'href="https://blitzid.io/login"' in response.text
@@ -192,6 +196,13 @@ def test_security_headers(client: TestClient) -> None:
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    csp = response.headers["content-security-policy"]
+    assert "default-src 'self'" in csp
+    assert "script-src 'self'" in csp
+    assert "object-src 'none'" in csp
+    assert "frame-ancestors 'none'" in csp
+    assert "https://avatars.githubusercontent.com" in csp
+    assert "https://*.googleusercontent.com" in csp
 
 
 @pytest.mark.parametrize("path", ["/", "/privacy", "/missing"])

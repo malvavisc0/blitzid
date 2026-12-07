@@ -21,8 +21,15 @@
     <main id="main" class="app-main">
       <div class="container">
         <div class="app-heading">
-          <p class="app-kicker">Dashboard</p>
-          <h1>{{ org.name }}</h1>
+          <div class="app-heading__id">
+            {% if user.avatar_url %}
+            <img class="app-heading__avatar" src="{{ user.avatar_url }}" width="36" height="36" alt="" />
+            {% else %}
+            <span class="app-heading__avatar app-heading__avatar--initials" aria-hidden="true">{{ (org.name or "?")[:1] | upper }}</span>
+            {% endif %}
+            <h1>{{ org.name }}</h1>
+          </div>
+          <p class="app-heading__meta">{{ month_label }}</p>
         </div>
 
         {% if error_message %}
@@ -54,13 +61,12 @@
             </p>
             {% endif %}
             {% if used %}
-            <svg class="usage-chart" viewBox="0 0 {{ usage_series | length }} 40" preserveAspectRatio="none" role="img" aria-label="Daily requests this month">
-              {% set peak = usage_series | max %}
+            {% set peak = usage_series | max %}
+            <div class="usage-chart" role="img" aria-label="Daily requests this month">
               {% for count in usage_series %}
-              <rect class="bar" style="--i: {{ loop.index0 }}" x="{{ loop.index0 + 0.15 }}" y="{{ 40 - (count * 40 / peak) }}" width="0.7" height="{{ count * 40 / peak }}"><title>Day {{ loop.index }}: {{ count }} requests</title></rect>
+              <span class="usage-bar" style="--h: {{ (count / peak * 100) | round(1) }}%; --i: {{ loop.index0 }}" title="Day {{ loop.index }}: {{ count }} requests"></span>
               {% endfor %}
-              <line class="base" x1="0" y1="39.5" x2="{{ usage_series | length }}" y2="39.5"></line>
-            </svg>
+            </div>
             {% endif %}
           </section>
           {% endif %}
@@ -183,19 +189,25 @@
         </section>
         {% endif %}
 
-        {% if entitled %}
-        {% set max_keys = limits.max_keys %}
-        {% set at_key_limit = max_keys is not none and active_keys >= max_keys %}
+        {% set max_keys = limits.max_keys if limits else none %}
+        {% set at_key_limit = entitled and max_keys is not none and active_keys >= max_keys %}
         <section class="app-panel" aria-labelledby="keys-title">
           <div class="app-panel__head">
             <h2 id="keys-title">API keys</h2>
             <div class="app-meta row-actions">
-              <span>{{ active_keys }}{% if max_keys is not none %} of {{ max_keys }}{% endif %} active</span>
+              <span>{{ active_keys }}{% if max_keys is not none %} of {{ max_keys }}{% endif %} {{ "suspended" if not entitled else "active" }}</span>
               <a href="/docs">API docs</a>
             </div>
           </div>
 
-          {% if not at_key_limit %}
+          {% if not entitled %}
+          <p class="empty-state">Without an active plan, keys are suspended and API requests return 403. They work again when you subscribe.</p>
+          {% elif at_key_limit %}
+          <p class="empty-state">
+            {% if active_keys > max_keys %}You're over your plan's key limit. Revoke extra keys or let rotating keys expire before adding more.
+            {% else %}All key slots are in use. Rotate a key to replace it or revoke one to free a slot.{% endif %}
+          </p>
+          {% else %}
           <form class="key-create" method="post" action="/dashboard/keys">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <label class="app-label" for="key-name">New key name</label>
@@ -226,14 +238,14 @@
                   <td><code>blz_live_{{ row.key.prefix }}…</code></td>
                   <td><code>{{ row.key.created_at.strftime("%Y-%m-%d") }}</code></td>
                   <td><code>{{ row.last_used.strftime("%Y-%m-%d %H:%M") if row.last_used else "—" }}</code></td>
-                  <td><span class="status{% if row.status == 'Rotating' %} status--warning{% elif row.active %} status--on{% endif %}">{{ row.status }}</span></td>
+                  <td><span class="status{% if row.status == 'Rotating' %} status--warning{% elif row.active and entitled %} status--on{% endif %}">{{ row.status }}</span></td>
                   <td>
                     {% if row.active %}
                     <div class="row-actions">
-                      {% if max_keys is none or active_keys <= max_keys %}
+                      {% if entitled and (max_keys is none or active_keys <= max_keys) %}
                       <form method="post" action="/dashboard/keys/{{ row.key.id }}/rotate">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                        <button class="button button--secondary button--small" type="submit">Rotate</button>
+                        <button class="button button--secondary button--small" type="submit" title="Creates a replacement key; the old key keeps working for 24 hours">Rotate</button>
                       </form>
                       {% endif %}
                       <form method="post" action="/dashboard/keys/{{ row.key.id }}/revoke">
@@ -249,16 +261,42 @@
             </table>
           </div>
           {% else %}
-          <p class="empty-state">No keys yet. Create one above.</p>
-          {% endif %}
-          {% if at_key_limit %}
-          <p class="app-note">
-            {% if active_keys > max_keys %}You're over your plan's key limit. Revoke extra keys or let rotating keys expire before adding more.
-            {% else %}All key slots are in use. Rotate a key to replace it or revoke one to free a slot.{% endif %}
-          </p>
+          <p class="empty-state">{{ "No keys yet." if not entitled else "No keys yet. Create one above." }}</p>
           {% endif %}
         </section>
-        {% endif %}
+
+        <section class="app-panel" aria-labelledby="endpoints-title">
+          <div class="app-panel__head">
+            <h2 id="endpoints-title">Endpoints this month</h2>
+            <div class="app-meta">Month to date</div>
+          </div>
+          {% if endpoint_usage %}
+          <div class="table-wrap">
+            <table class="app-table">
+              <thead>
+                <tr>
+                  <th scope="col">Endpoint</th>
+                  <th scope="col"><span class="visually-hidden">Share</span></th>
+                  <th scope="col">Requests</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in endpoint_usage %}
+                <tr>
+                  <td><code>{{ row.endpoint }}</code></td>
+                  <td class="ep-share"><span class="ep-bar" style="--w: {{ (row.requests / endpoint_usage[0].requests * 100) | round(1) }}%"></span></td>
+                  <td><code class="ep-count">{{ "{:,}".format(row.requests) }}</code></td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="empty-state">No API calls recorded yet. Counts appear after the first request.</p>
+          {% endif %}
+        </section>
       </div>
     </main>
+
+{% include "_footer.html" %}
 {% endblock %}

@@ -36,6 +36,7 @@ from app.models import (
     Organization,
     StripeEvent,
     UsageDaily,
+    UsageEndpointDaily,
     User,
     utcnow,
 )
@@ -330,6 +331,44 @@ def test_no_plan_blocks_key_creation(app: Any, client: TestClient) -> None:
         assert db.scalar(select(func.count()).select_from(ApiKey)) == 0
 
 
+def test_canceled_plan_shows_keys_suspended_until_resubscribe(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="pro")
+    app.state.billing = NullBilling()
+    with app.state.db.session_factory() as db:
+        org = db.scalars(select(Organization)).first()
+        assert org is not None
+        org.stripe_customer_id = None
+        db.commit()
+    token = _csrf(client)
+    client.post("/dashboard/keys", data={"name": "Prod", "csrf_token": token})
+
+    response = client.post(
+        "/billing/cancel",
+        data={"csrf_token": token, "confirm_preview": "true"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    dashboard = client.get("/dashboard")
+    assert "blz_live_" in dashboard.text
+    assert "Suspended" in dashboard.text
+    assert "Create key" not in dashboard.text
+    assert "requests return 403" in dashboard.text
+
+    client.post(
+        "/billing/checkout",
+        data={"plan": "pro", "csrf_token": token},
+        follow_redirects=False,
+    )
+    dashboard = client.get("/dashboard")
+    assert "blz_live_" in dashboard.text
+    assert "Suspended" not in dashboard.text
+    assert "Create key" in dashboard.text
+
+
 def test_create_key_shows_plaintext_once(app: Any, client: TestClient) -> None:
     _login(client)
     _activate(app, plan="starter")
@@ -372,6 +411,31 @@ def test_create_key_enforces_active_key_limit(app: Any, client: TestClient) -> N
     dashboard = client.get("/dashboard").text
     assert "1 of 1 active" in dashboard
     assert 'action="/dashboard/keys"' not in dashboard
+
+
+def test_dashboard_shows_endpoint_usage(app: Any, client: TestClient) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    token = _csrf(client)
+    client.post("/dashboard/keys", data={"name": "Prod", "csrf_token": token})
+    assert "No API calls recorded yet" in client.get("/dashboard").text
+    with app.state.db.session_factory() as db:
+        key = db.scalars(select(ApiKey)).one()
+        for endpoint, requests in (("/api/analyze", 12), ("/api/barcode", 3)):
+            db.add(
+                UsageEndpointDaily(
+                    org_id=key.org_id,
+                    api_key_id=key.id,
+                    day=utcnow().date(),
+                    endpoint=endpoint,
+                    requests=requests,
+                )
+            )
+        db.commit()
+    dashboard = client.get("/dashboard").text
+    assert "/api/analyze" in dashboard
+    assert "/api/barcode" in dashboard
+    assert ">12<" in dashboard
 
 
 def test_dashboard_shows_usage_without_an_empty_chart(

@@ -28,7 +28,7 @@ from app.keys import (
     is_active,
     key_status,
 )
-from app.models import ApiKey, UsageDaily, aware_utc, utcnow
+from app.models import ApiKey, UsageDaily, UsageEndpointDaily, aware_utc, utcnow
 from app.plans import SELF_SERVE_PLANS, limits_for
 from app.templating import render_page
 
@@ -113,6 +113,25 @@ def _usage_series(db: Session, org_id: uuid.UUID, today: date) -> list[int]:
     ]
 
 
+def _endpoint_usage(
+    db: Session, org_id: uuid.UUID, today: date
+) -> list[dict[str, Any]]:
+    """Month-to-date request counts per endpoint, busiest first."""
+    rows = db.execute(
+        select(UsageEndpointDaily.endpoint, func.sum(UsageEndpointDaily.requests))
+        .where(
+            UsageEndpointDaily.org_id == org_id,
+            UsageEndpointDaily.day >= today.replace(day=1),
+            UsageEndpointDaily.day <= today,
+        )
+        .group_by(UsageEndpointDaily.endpoint)
+        .order_by(func.sum(UsageEndpointDaily.requests).desc())
+    )
+    return [
+        {"endpoint": endpoint, "requests": int(total or 0)} for endpoint, total in rows
+    ]
+
+
 def _dashboard_context(
     request: Request, db: Session, ctx: auth.SessionContext, **extra: Any
 ) -> dict[str, Any]:
@@ -130,13 +149,19 @@ def _dashboard_context(
     limits = limits_for(org.plan)
     cancel_at = aware_utc(org.cancel_at)
     usage_series = _usage_series(db, org.id, now.date())
+    endpoint_usage = _endpoint_usage(db, org.id, now.date())
     used = sum(usage_series)
     quota = limits.request_quota if limits else 0
     percent = min(100, round(used * 100 / quota)) if quota else 0
+    entitled = is_entitled(org, now)
     rows = [
         {
             "key": key,
-            "status": key_status(key, now),
+            "status": (
+                "Suspended"
+                if not entitled and key_status(key, now) in {"Active", "Rotating"}
+                else key_status(key, now)
+            ),
             "active": is_active(key, now),
             "last_used": aware_utc(key.last_used_at),
         }
@@ -144,7 +169,9 @@ def _dashboard_context(
     ]
     return {
         "org": org,
-        "entitled": is_entitled(org, now),
+        "user": ctx.user,
+        "entitled": entitled,
+        "month_label": now.strftime("%B %Y"),
         "subscription_active": org.subscription_status in ACTIVE_SUBSCRIPTION_STATUSES,
         "limits": limits,
         "plans": SELF_SERVE_PLANS,
@@ -159,6 +186,7 @@ def _dashboard_context(
         "quota": quota,
         "percent": percent,
         "usage_series": usage_series,
+        "endpoint_usage": endpoint_usage,
         "keys": rows,
         "active_keys": sum(1 for row in rows if row["active"]),
         "period_end": aware_utc(org.current_period_end),
@@ -194,6 +222,7 @@ def create_key(
     auth.check_csrf(request, csrf_token)
     if not is_entitled(ctx.org):
         return RedirectResponse("/dashboard?error=plan", status_code=303)
+    db.refresh(ctx.org, with_for_update=True)
     limits = limits_for(ctx.org.plan)
     active = sum(
         1
@@ -275,6 +304,7 @@ def rotate_key(
     old = db.get(ApiKey, key_id)
     if old is None or old.org_id != ctx.org.id:
         return RedirectResponse("/dashboard?error=notfound", status_code=303)
+    db.refresh(ctx.org, with_for_update=True)
     limits = limits_for(ctx.org.plan)
     if limits and limits.max_keys is not None:
         active = sum(

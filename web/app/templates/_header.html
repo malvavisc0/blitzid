@@ -3,7 +3,6 @@
 <header class="site-header">
   <div class="container nav">
     {{ brand() }}
-    {% if page != "login" %}
     <nav class="nav-menu" aria-label="Main">
       {% if signed_in %}
       <a href="/dashboard"{% if page == "dashboard" %} aria-current="page"{% endif %}>Dashboard</a>
@@ -18,6 +17,7 @@
         <span>GitHub</span>
       </a>
     </nav>
+    {% if page != "login" %}
     <div class="nav-actions">
       {% if signed_in %}
       <form method="post" action="/auth/logout">

@@ -3,26 +3,41 @@
 Jobs live entirely in Redis memory (the server runs with persistence
 disabled): a queue list, a processing list, a job hash per submitted
 job (raw image bytes + requested types), a token-owned claim-lease key
-per running job, a result string key per finished job, and a
-submission registry zset that distinguishes expired/claimed jobs
-(``410``) from unknown ids (``404``). Every key carries an ``EXPIRE``
-bounded by the job TTL, and the registry zsets are pruned to a grace
-window (the results index prunes itself on every write), so memory
-stays bounded — nothing ever reaches disk.
+per running job, a result string key per finished job, an owner key
+binding each job to one organization, and a submission registry zset
+that distinguishes expired/claimed jobs (``410``) from unknown ids
+(``404``). Every key carries an ``EXPIRE`` bounded by the job TTL (the
+owner key lives to the registry grace window), and the registry zsets
+are pruned to a grace window (the results index prunes itself on every
+write), so memory stays bounded — nothing ever reaches disk.
 
 Claim protocol: ``LMOVE`` pops a job id from the queue into the
 processing list and the claiming worker takes the claim key holding a
 unique token (``WATCH``/``MULTI`` on the claim and job keys — exactly
 one worker can own a job at a time, even when the sweeper requeues an
-id that was mid-claim). Results are written once and read via
-``GETDEL`` (claim-once — every subsequent read sees the id as gone). A
-running worker extends its claim lease (and status TTL) via
+id that was mid-claim). Results are written once and claimed by the
+read itself (claim-once — every subsequent read sees the id as gone).
+A running worker extends its claim lease (and status TTL) via
 :meth:`RedisJobStore.renew`, which only succeeds for the token owner;
 a worker whose lease was lost learns this from ``renew`` and abandons
 its result. A worker crash is recovered by the lease sweeper: ids
 still in processing past ``BLITZID_API_JOB_LEASE_SECONDS`` are pushed
 back onto the queue (respecting the queue cap; abandoned ids whose
 payload expired are retired outright).
+
+Tenancy: with API-key auth enabled, each submission records its
+organization in an owner key (``blitzid:owner:<id>``) and every read is
+gated on it. Another organization sees the id as unknown (``404``) —
+never ``queued``/``running``/``done``/``410`` — and the result claim
+re-checks ownership inside the same watched transaction as the delete,
+so a foreign read can never consume a result. The owner key is
+extended wherever the status TTL or the submission registry is, so it
+outlives every tenant-visible record. Jobs submitted before owners
+existed (pre-rollout, or while auth was off) carry no owner and fail
+closed once auth is enabled; drain them before rollout: stop
+submissions, let workers finish the queue (``/api/health`` ``jobs``
+counts reach zero), then wait out twice ``BLITZID_API_JOB_TTL_SECONDS``
+so stale results expire.
 """
 
 from __future__ import annotations
@@ -43,6 +58,7 @@ JOB_PREFIX = "blitzid:job:"
 STATUS_PREFIX = "blitzid:status:"
 RESULT_PREFIX = "blitzid:result:"
 CLAIM_PREFIX = "blitzid:claim:"
+OWNER_PREFIX = "blitzid:owner:"
 SUBMITTED_KEY = "blitzid:submitted"
 RESULTS_KEY = "blitzid:results"
 
@@ -63,8 +79,9 @@ class JobSnapshot:
     Attributes:
         status: ``"queued"``, ``"running"``, ``"done"`` (a result
             exists — claimed by this read), ``"gone"`` (expired or
-            already claimed), or ``"missing"`` (unknown id, or expired
-            past the 2x-TTL registry grace window).
+            already claimed), or ``"missing"`` (unknown id, expired
+            past the 2x-TTL registry grace window, or — with auth
+            enabled — a job the requesting organization does not own).
         result: The stored result dict when status is ``"done"``.
     """
 
@@ -84,12 +101,16 @@ class ClaimedJob:
             :meth:`RedisJobStore.renew` and
             :meth:`RedisJobStore.write_result`, which only succeed for
             the current claim owner.
+        org: The owning organization id, or ``None`` for jobs submitted
+            without one (self-hosted); used for analytics attribution
+            only.
     """
 
     job_id: str
     image: bytes
     types: list[str]
     token: str
+    org: str | None = None
 
 
 def _text(value: Any) -> str:
@@ -160,12 +181,16 @@ class RedisJobStore:
         except redis.RedisError:
             return {"queued": 0, "running": 0, "stored": 0}
 
-    def submit(self, job_id: str, image: bytes, types: list[str]) -> None:
+    def submit(
+        self, job_id: str, image: bytes, types: list[str], org: str | None = None
+    ) -> None:
         """Store the job payload (raw image bytes) and enqueue the id.
 
         The capacity check and the enqueue run inside one watched
         transaction, so concurrent submissions cannot push past the
-        queue cap.
+        queue cap. *org* is the owning organization resolved by API-key
+        auth (never a client-supplied value); ``None`` submits an
+        unowned job in the auth-disabled self-hosted flow.
 
         Raises:
             QueueFullError: If the queue is at capacity.
@@ -190,6 +215,8 @@ class RedisJobStore:
                     )
                     pipe.expire(JOB_PREFIX + job_id, self._ttl)
                     pipe.set(STATUS_PREFIX + job_id, "queued", ex=self._ttl)
+                    if org is not None:
+                        pipe.set(OWNER_PREFIX + job_id, org, ex=2 * self._ttl)
                     pipe.lpush(QUEUE_KEY, job_id)
                     pipe.zadd(SUBMITTED_KEY, {job_id: now})
                     self._prune_registry(pipe, now)
@@ -249,15 +276,18 @@ class RedisJobStore:
                         pipe.delete(STATUS_PREFIX + job_id)
                         pipe.execute()
                         return None
+                    owner = pipe.get(OWNER_PREFIX + job_id)
                     pipe.multi()
                     pipe.set(claim_key, token, ex=self._lease)
                     pipe.set(STATUS_PREFIX + job_id, "running", ex=self._ttl)
+                    self._extend_owner(pipe, job_id)
                     pipe.execute()
                     return ClaimedJob(
                         job_id=job_id,
                         image=cast(bytes, raw[b"image"]),
                         types=json.loads(_text(raw[b"types"])),
                         token=token,
+                        org=_text(owner) if owner is not None else None,
                     )
                 except redis.WatchError:
                     continue
@@ -281,6 +311,7 @@ class RedisJobStore:
                     pipe.multi()
                     pipe.expire(claim_key, self._lease)
                     pipe.expire(STATUS_PREFIX + job_id, self._ttl)
+                    self._extend_owner(pipe, job_id)
                     pipe.execute()
                     return True
                 except redis.WatchError:
@@ -315,18 +346,32 @@ class RedisJobStore:
                         STATUS_PREFIX + job_id,
                         JOB_PREFIX + job_id,
                     )
+                    self._extend_owner(pipe, job_id)
                     pipe.execute()
                     return
                 except redis.WatchError:
                     continue
 
-    def get(self, job_id: str) -> JobSnapshot:
+    def get(self, job_id: str, org: str | None = None) -> JobSnapshot:
         """Read a job's state; a stored result is claimed (deleted) by
-        the read itself."""
-        raw = self._redis.getdel(RESULT_PREFIX + job_id)
-        if raw is not None:
-            self._redis.zrem(RESULTS_KEY, job_id)
-            return JobSnapshot("done", json.loads(raw))
+        the read itself.
+
+        Args:
+            job_id: The job identifier.
+            org: The owning organization resolved by API-key auth;
+                ``None`` skips tenant gating in the auth-disabled
+                self-hosted flow. When given, a job owned by another
+                organization — or a legacy job without an owner — reads
+                as ``missing`` and its result is never consumed.
+
+        Returns:
+            The job's state as seen by this read.
+        """
+        if org is not None and not self._is_owned_by(job_id, org):
+            return JobSnapshot("missing")
+        result = self._claim_result(job_id, org)
+        if result is not None:
+            return JobSnapshot("done", result)
         status = self._redis.get(STATUS_PREFIX + job_id)
         if status is not None:
             return JobSnapshot(_text(status))
@@ -337,6 +382,45 @@ class RedisJobStore:
             self._redis.zrem(SUBMITTED_KEY, job_id)
             return JobSnapshot("missing")
         return JobSnapshot("gone")
+
+    def _is_owned_by(self, job_id: str, org: str) -> bool:
+        """Whether *org* owns the job; ownerless legacy jobs are not."""
+        owner = self._redis.get(OWNER_PREFIX + job_id)
+        return owner is not None and _text(owner) == org
+
+    def _claim_result(self, job_id: str, org: str | None) -> dict[str, Any] | None:
+        """Claim the stored result once, deleting it in the same step.
+
+        The ownership re-check and the delete run in one watched
+        transaction (an atomic guarded claim), so no reader can consume
+        a result it is not allowed to see even when the gating read and
+        the claim interleave with another tenant's poll. A plain probe
+        keeps polls of still-running jobs (no result yet) off that
+        transaction.
+        """
+        result_key = RESULT_PREFIX + job_id
+        owner_key = OWNER_PREFIX + job_id
+        if self._redis.get(result_key) is None:
+            return None
+        with self._redis.pipeline() as pipe:
+            while True:
+                try:
+                    pipe.watch(result_key, owner_key)  # type: ignore[no-untyped-call]
+                    owner = pipe.get(owner_key)
+                    if org is not None and _text(owner) != org:
+                        pipe.unwatch()
+                        return None
+                    raw = pipe.get(result_key)
+                    if raw is None:
+                        pipe.unwatch()
+                        return None
+                    pipe.multi()
+                    pipe.delete(result_key)
+                    pipe.zrem(RESULTS_KEY, job_id)
+                    pipe.execute()
+                    return cast(dict[str, Any], json.loads(_text(raw)))
+                except redis.WatchError:
+                    continue
 
     def sweep(self) -> int:
         """Requeue processing jobs whose claim lease expired.
@@ -395,6 +479,7 @@ class RedisJobStore:
                         pipe.lpush(QUEUE_KEY, job_id)
                         pipe.set(STATUS_PREFIX + job_id, "queued", ex=self._ttl)
                         pipe.zadd(SUBMITTED_KEY, {job_id: now})
+                        self._extend_owner(pipe, job_id)
                         self._prune_registry(pipe, now)
                     pipe.execute()
                     return True
@@ -427,6 +512,16 @@ class RedisJobStore:
     def _prune_registry(self, pipe: Any, now: float) -> None:
         """Prune the submission registry to its 2x-TTL grace window."""
         pipe.zremrangebyscore(SUBMITTED_KEY, 0, now - 2 * self._ttl)
+
+    def _extend_owner(self, pipe: Any, job_id: str) -> None:
+        """Keep the owner key alive for the registry grace window.
+
+        Called wherever the status TTL is set or the submission registry
+        is (re)scored, so the owner outlives every tenant-visible record
+        and an owner's poll never falls to ``missing`` mid-job. For
+        unowned (legacy) jobs the ``EXPIRE`` is a no-op.
+        """
+        pipe.expire(OWNER_PREFIX + job_id, 2 * self._ttl)
 
     def _prune_results(self, pipe: Any, now: float) -> None:
         """Prune the results index to entries not yet expired."""

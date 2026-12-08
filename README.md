@@ -243,7 +243,11 @@ the others still return). PDF jobs return one entry per page in
 The read claims the result, so every later
 read gets `410 Gone`; unknown ids get `404` (an expired job reads `410` until
 twice the TTL past submission, then `404`); results expire after
-`BLITZID_API_JOB_TTL_SECONDS` (default 900).
+`BLITZID_API_JOB_TTL_SECONDS` (default 900). With hosted API-key auth,
+a job belongs to the key's organization: another organization's key
+gets the same `404` as an unknown id — without claiming the result or
+seeing its state — while any key of the owning organization keeps
+access across rotation.
 
 What a done result looks like (abbreviated; timings and model
 confidences are illustrative):
@@ -412,13 +416,28 @@ by the upload cap times the queue and TTL windows. Knobs live in
 `ghcr.io/malvavisc0/blitzid` (amd64), gated on the full CI gate plus a
 compose smoke test. The GHCR package is public.
 
+Dashboard activity metrics (hosted deployments only) are daily
+aggregates scoped to the organization and route template, collecting
+only date, organization id, route template, and bounded outcome counts —
+never request bodies, OCR text, images, IPs, raw URLs, tokens, job ids,
+or exception text. Job polls and health checks are excluded, an
+unauthenticated request is never attributed to an organization, and each
+terminal job counts once when the worker records its result. Rows are
+retained for 90 days (`ANALYTICS_RETENTION_DAYS` in
+[`api/_activity.py`](src/blitzid/api/_activity.py)); days before an
+organization's collection start are shown as gaps or "No data yet" and
+never backfilled as zeros. Recording is best-effort: a metrics failure
+is logged, dropped, and never fails an API request. Quota accounting
+(`usage_daily`/`usage_endpoint_daily`) is separate and unchanged.
+
 ## Website
 
 [`web/`](web/) is the public site served by its own container: the landing
 page, login preview, and a single docs page that combines the quickstart with
 an interactive API reference generated from the OpenAPI document baked into
 the image at build time. It is a FastAPI + Jinja app with Google/GitHub OAuth,
-API-key management, Stripe plans, and a usage dashboard. Self-hosting the API
+API-key management, Stripe plans, and a usage dashboard with an API
+activity panel. Self-hosting the API
 does not require it.
 
 ```bash

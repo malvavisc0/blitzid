@@ -22,6 +22,21 @@ All notable changes to this project will be documented in this file.
   Backed by the new `usage_endpoint_daily` table.
 - The dashboard heading shows the OAuth avatar with an initials
   fallback and the account creation month.
+- The dashboard gains a compact "API activity · Last 7 days (UTC)"
+  panel: daily aggregates per organization and route template show
+  successful responses (2xx) and service errors (5xx) with counts and
+  percentages, 202s labeled as accepted submissions (not completed
+  analyses), separate invalid-input, rate-limit, and quota-limit hit
+  counts, and completed/partial/failed analyses counted once when the
+  worker records the result. Job polls and health checks are excluded
+  and unauthenticated requests are never attributed to an organization.
+  Collection is limited to date, organization id, route template, and
+  bounded outcome counts (no bodies, OCR text, images, IPs, raw URLs,
+  tokens, job ids, or exception text); rows are retained for 90 days
+  and days before an organization's collection start are shown as
+  "No data yet"/gaps, never backfilled zeros. Metrics failures never
+  fail API requests. Quota accounting is unchanged and separate. Backed
+  by the new `api_request_daily` and `analysis_outcome_daily` tables.
 
 ### Changed
 
@@ -38,6 +53,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Job reads are tenant-scoped when API-key auth is enabled: a job binds
+  to the organization resolved by authentication (never a client-supplied
+  header, parameter, or body field), and `GET /api/jobs/{job_id}` from
+  another organization returns the same `404` as an unknown id — without
+  claiming the result or revealing `queued`/`running`/`gone` state.
+  Another valid key of the same organization keeps access after key
+  rotation. Jobs submitted before owners existed (pre-rollout, or with
+  auth off) carry no owner and fail closed (`404`) once auth is enabled;
+  drain them before rollout: stop submissions, wait until the `jobs`
+  counts in `/api/health` reach zero, then wait out twice
+  `BLITZID_API_JOB_TTL_SECONDS` so stale results expire.
 - Document crop QC accepts ID-1/ID-3 aspect ratios in portrait
   orientation, so vertical US under-21 licenses are not rejected solely
   because the card is rotated. Portrait uses a tighter 5%/8% pass/warn

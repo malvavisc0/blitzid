@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, ClassVar
 
 import fakeredis
 import pytest
 from fastapi.testclient import TestClient
-from test_api import MemoryJobStore, _stub_engines
+from test_api import MemoryJobStore, _stub_engines, _tiny_image_bytes
 
 from blitzid.api import _auth
 from blitzid.api._app import create_app
@@ -27,6 +30,9 @@ from blitzid.api._auth import (
 from blitzid.exceptions import BlitzIDError
 
 VALID_KEY = "Bearer blz_live_abcdefgh." + "s" * 43
+KEY_A = "Bearer blz_live_keyaaaa." + "s" * 43
+KEY_A_ROTATED = "Bearer blz_live_keyaaaa." + "t" * 43
+KEY_B = "Bearer blz_live_keybbbb." + "s" * 43
 
 
 class FakeAuth:
@@ -37,12 +43,21 @@ class FakeAuth:
 
     def authenticate_and_enforce(
         self, authorization: str | None, charge_quota: bool = True
-    ) -> None:
+    ) -> tuple[dict[str, Any], datetime]:
         self.charge_flags.append(charge_quota)
         if self.error is not None:
             raise self.error
         if authorization != VALID_KEY:
             raise SaasError(401, "invalid_api_key", "Invalid API key.")
+        return (
+            {"key_id": "key-id", "org_id": "org-test"},
+            datetime(2027, 1, 1, tzinfo=UTC),
+        )
+
+    def record_usage(
+        self, record: dict[str, Any], now: datetime, endpoint: str = ""
+    ) -> None:
+        pass
 
     def ready(self) -> bool:
         return self.ready_value
@@ -126,7 +141,10 @@ class UsageFakeAuth(FakeAuth):
         self, authorization: str | None, charge_quota: bool = True
     ) -> tuple[dict[str, Any], datetime]:
         self.charge_flags.append(charge_quota)
-        return {"key_id": "key_id"}, datetime(2027, 1, 1, tzinfo=UTC)
+        return (
+            {"key_id": "key_id", "org_id": "org-test"},
+            datetime(2027, 1, 1, tzinfo=UTC),
+        )
 
     def record_usage(
         self, record: dict[str, Any], now: datetime, endpoint: str = ""
@@ -143,7 +161,7 @@ def test_usage_is_recorded_after_the_response(auth_client: TestClient) -> None:
     assert response.status_code == 200
     assert fake.recorded == [
         (
-            {"key_id": "key_id"},
+            {"key_id": "key_id", "org_id": "org-test"},
             datetime(2027, 1, 1, tzinfo=UTC),
             "/api/liveness/challenge",
         )
@@ -337,3 +355,191 @@ def test_job_polling_is_free_and_unrecorded(auth_client: TestClient) -> None:
     auth_client.post("/api/liveness/challenge", headers={"Authorization": VALID_KEY})
     assert len(fake.recorded) == 1
     assert fake.charge_flags == [False, True]
+
+
+def test_key_record_without_an_organization_fails_closed(
+    auth_client: TestClient,
+) -> None:
+    class OrglessAuth(FakeAuth):
+        def authenticate_and_enforce(
+            self, authorization: str | None, charge_quota: bool = True
+        ) -> tuple[dict[str, Any], datetime]:
+            return {"key_id": "key-id"}, datetime(2027, 1, 1, tzinfo=UTC)
+
+    auth_client.app.state.api_auth = OrglessAuth()
+    response = auth_client.post("/api/analyze", headers={"Authorization": VALID_KEY})
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "auth_unavailable"
+
+
+class OrgFakeAuth:
+    """Fake resolver binding whole keys to organizations."""
+
+    _ORG_BY_KEY: ClassVar[dict[str, str]] = {
+        KEY_A: "org-a",
+        KEY_A_ROTATED: "org-a",
+        KEY_B: "org-b",
+    }
+
+    def authenticate_and_enforce(
+        self, authorization: str | None, charge_quota: bool = True
+    ) -> tuple[dict[str, Any], datetime]:
+        org = self._ORG_BY_KEY.get(authorization or "")
+        if org is None:
+            raise SaasError(401, "invalid_api_key", "Invalid API key.")
+        return (
+            {"key_id": "key-id", "org_id": org},
+            datetime(2027, 1, 1, tzinfo=UTC),
+        )
+
+    def record_usage(
+        self, record: dict[str, Any], now: datetime, endpoint: str = ""
+    ) -> None:
+        pass
+
+    def ready(self) -> bool:
+        return True
+
+
+@contextmanager
+def _org_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    """Auth-enabled client with workers disabled for deterministic jobs."""
+    monkeypatch.setenv("BLITZID_API_MAX_CONCURRENT_JOBS", "0")
+    app = create_app(store=MemoryJobStore(), engines=_stub_engines())
+    with TestClient(app) as client:
+        app.state.config = replace(app.state.config, auth_required=True)
+        app.state.api_auth = OrgFakeAuth()
+        yield client
+
+
+def _submit_job(client: TestClient, key: str) -> str:
+    response = client.post(
+        "/api/analyze",
+        files={"image": ("doc.png", _tiny_image_bytes(), "image/png")},
+        data={"types": "face"},
+        headers={"Authorization": key},
+    )
+    assert response.status_code == 202
+    return response.json()["job_id"]
+
+
+def _poll_job(client: TestClient, key: str, job_id: str) -> Any:
+    return client.get(f"/api/jobs/{job_id}", headers={"Authorization": key})
+
+
+def _finish_job(client: TestClient, job_id: str) -> None:
+    """Run the queued job to a stored result without any client read."""
+    store = client.app.state.store
+    claimed = store.claim()
+    assert claimed is not None and claimed.job_id == job_id
+    store.write_result(claimed.job_id, claimed.token, {"state": "done", "face": {}})
+
+
+def test_same_org_rotated_key_reads_the_result() -> None:
+    app = create_app(store=MemoryJobStore(), engines=_stub_engines())
+    with TestClient(app) as client:
+        app.state.config = replace(app.state.config, auth_required=True)
+        app.state.api_auth = OrgFakeAuth()
+        job_id = _submit_job(client, KEY_A)
+        deadline = time.monotonic() + 5.0
+        while True:
+            response = _poll_job(client, KEY_A_ROTATED, job_id)
+            assert response.status_code == 200
+            body = response.json()
+            if body.get("status") in ("done", "failed"):
+                break
+            assert time.monotonic() < deadline, "job did not complete in time"
+            time.sleep(0.02)
+        assert body["status"] == "done"
+        assert "face" in body
+
+
+def test_owner_still_sees_410_after_the_claim(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _org_client(monkeypatch) as client:
+        job_id = _submit_job(client, KEY_A)
+        _finish_job(client, job_id)
+        assert _poll_job(client, KEY_A, job_id).status_code == 200
+        assert _poll_job(client, KEY_A, job_id).status_code == 410
+        assert _poll_job(client, KEY_A_ROTATED, job_id).status_code == 410
+
+
+def test_other_org_gets_404_without_consuming_the_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _org_client(monkeypatch) as client:
+        job_id = _submit_job(client, KEY_A)
+        _finish_job(client, job_id)
+        intruder = _poll_job(client, KEY_B, job_id)
+        unknown = _poll_job(client, KEY_B, "does-not-exist")
+        assert intruder.status_code == 404
+        assert intruder.json() == unknown.json()
+        assert _poll_job(client, KEY_A, job_id).json() == {
+            "status": "done",
+            "face": {},
+        }
+
+
+def test_other_org_cannot_see_the_job_while_it_is_queued(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _org_client(monkeypatch) as client:
+        job_id = _submit_job(client, KEY_A)
+        assert _poll_job(client, KEY_B, job_id).status_code == 404
+        assert _poll_job(client, KEY_A, job_id).json() == {"status": "queued"}
+
+
+def test_other_org_cannot_see_the_job_while_it_is_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _org_client(monkeypatch) as client:
+        job_id = _submit_job(client, KEY_A)
+        assert client.app.state.store.claim() is not None
+        assert _poll_job(client, KEY_B, job_id).status_code == 404
+        assert _poll_job(client, KEY_A, job_id).json() == {"status": "running"}
+
+
+def test_other_org_cannot_see_the_job_after_it_is_claimed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _org_client(monkeypatch) as client:
+        job_id = _submit_job(client, KEY_A)
+        _finish_job(client, job_id)
+        assert _poll_job(client, KEY_A, job_id).status_code == 200
+        assert _poll_job(client, KEY_A, job_id).status_code == 410
+        assert _poll_job(client, KEY_B, job_id).status_code == 404
+        assert (
+            _poll_job(client, KEY_B, job_id).json()
+            == _poll_job(client, KEY_B, "does-not-exist").json()
+        )
+
+
+def test_legacy_job_without_an_owner_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _org_client(monkeypatch) as client:
+        store = client.app.state.store
+        store.submit("legacy-job", _tiny_image_bytes(), ["face"])
+        claimed = store.claim()
+        assert claimed is not None
+        store.write_result(claimed.job_id, claimed.token, {"state": "done"})
+        assert _poll_job(client, KEY_A, "legacy-job").status_code == 404
+        assert store.get("legacy-job").status == "done"
+
+
+def test_organization_comes_from_the_key_not_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _org_client(monkeypatch) as client:
+        response = client.post(
+            "/api/analyze",
+            files={"image": ("doc.png", _tiny_image_bytes(), "image/png")},
+            data={"types": "face", "org": "org-b"},
+            headers={"Authorization": KEY_A, "X-Organization": "org-b"},
+        )
+        assert response.status_code == 202
+        _finish_job(client, response.json()["job_id"])
+        assert _poll_job(client, KEY_B, response.json()["job_id"]).status_code == 404
+        assert _poll_job(client, KEY_A, response.json()["job_id"]).json() == {
+            "status": "done",
+            "face": {},
+        }

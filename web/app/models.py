@@ -150,6 +150,53 @@ class UsageEndpointDaily(Base):
     requests: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
+class ApiRequestDaily(Base):
+    """Dashboard activity aggregates: request outcomes per org/day/route.
+
+    Collection whitelist: date, organization id, route template, and
+    bounded outcome counts — never request bodies, OCR text, images,
+    IPs, raw URLs, tokens, job ids, or exception text.
+    """
+
+    __tablename__ = "api_request_daily"
+    __table_args__ = (
+        Index("ix_api_request_daily_org_day", "org_id", "day"),
+        Index("ix_api_request_daily_day", "day"),
+    )
+
+    org_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    route_template: Mapped[str] = mapped_column(String(120), primary_key=True)
+    success_2xx: Mapped[int] = mapped_column(BigInteger, default=0)
+    accepted_202: Mapped[int] = mapped_column(BigInteger, default=0)
+    invalid_input: Mapped[int] = mapped_column(BigInteger, default=0)
+    rate_limited: Mapped[int] = mapped_column(BigInteger, default=0)
+    quota_limited: Mapped[int] = mapped_column(BigInteger, default=0)
+    service_error_5xx: Mapped[int] = mapped_column(BigInteger, default=0)
+    other: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class AnalysisOutcomeDaily(Base):
+    """Terminal job outcomes per org/day/route, counted at result time."""
+
+    __tablename__ = "analysis_outcome_daily"
+    __table_args__ = (
+        Index("ix_analysis_outcome_daily_org_day", "org_id", "day"),
+        Index("ix_analysis_outcome_daily_day", "day"),
+    )
+
+    org_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    route_template: Mapped[str] = mapped_column(String(120), primary_key=True)
+    completed: Mapped[int] = mapped_column(BigInteger, default=0)
+    partial: Mapped[int] = mapped_column(BigInteger, default=0)
+    failed: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     __table_args__ = (Index("ix_audit_log_org_created", "org_id", "created_at"),)

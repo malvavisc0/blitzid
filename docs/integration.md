@@ -48,7 +48,13 @@ downloads and the container runs as a non-root user against a RAM-only
 Redis. The open-source API ships with API-key authentication disabled; put it behind
 your own auth proxy or a trusted network boundary. Hosted deployments enable
 `BLITZID_API_AUTH_REQUIRED=1` with the Postgres key store, then require
-`Authorization: Bearer <key>` on every route except `/api/health`. In Coolify,
+`Authorization: Bearer <key>` on every route except `/api/health`. Jobs bind
+to the authenticated key's organization: another organization's key gets
+`404` for a job it does not own and never claims its result. Jobs queued
+before auth was enabled carry no owner and fail closed (`404`), so drain
+them before rollout: stop submissions, wait until the `jobs` counts in
+`GET /api/health` reach zero, then wait out twice
+`BLITZID_API_JOB_TTL_SECONDS` so stale results expire. In Coolify,
 point the service at `docker-compose.yml` and set the variables below in
 its environment tab. Hosted deployments also need the website stack
 (`docker compose up -d`) so `migrate`, `postgres`, and the web key store are

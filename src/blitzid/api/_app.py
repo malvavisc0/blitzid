@@ -27,6 +27,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from importlib.metadata import version
 from types import MappingProxyType
 from typing import Annotated, Any
@@ -48,6 +49,13 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
 from blitzid._image import crop_with_padding
+from blitzid.api._activity import (
+    ANALYZE_ROUTE,
+    ActivityMiddleware,
+    ActivitySink,
+    build_activity_sink,
+    classify_analysis,
+)
 from blitzid.api._analyze import FACE_CROP_PADDING, Engines, run_job
 from blitzid.api._auth import SaasError, build_api_auth, require_api_key
 from blitzid.api._jobs import (
@@ -142,13 +150,16 @@ curl https://api.blitzid.io/api/jobs/$JOB_ID \\
 
 ## Authentication
 
-Hosted requests use `Authorization: Bearer <api key>`. Self-hosted deployments
-have no built-in auth; put them behind your own proxy.
+Hosted requests use `Authorization: Bearer <api key>`. Every job binds to the
+key's organization: another organization's key gets `404` for a job it does
+not own, before the result can be claimed or its state seen. Self-hosted
+deployments have no built-in auth; put them behind your own proxy.
 
 ## Errors
 
 `400` bad upload or unavailable engine · `401` invalid key · `403` no active
-plan · `410` result claimed or expired · `413` upload too large · `415` PDF on
+plan · `404` unknown job id · `410` result claimed or expired · `413` upload
+too large · `415` PDF on
 an image-only route · `422` invalid field or no usable face · `429` rate limit ·
 `503` queue or job store unavailable (retry after `Retry-After`).
 
@@ -273,10 +284,12 @@ class _Workers:
         store: RedisJobStore,
         engines: Engines,
         config: ApiConfig,
+        activity: ActivitySink | None = None,
     ) -> None:
         self._store = store
         self._engines = engines
         self._config = config
+        self._activity = activity
         self._stop = threading.Event()
         self._threads = [
             threading.Thread(
@@ -341,6 +354,28 @@ class _Workers:
             )
         except redis.RedisError as e:
             _LOG.error("job %s result lost (store unavailable): %s", claimed.job_id, e)
+        else:
+            self._record_analysis(claimed, result)
+
+    def _record_analysis(self, claimed: ClaimedJob, result: dict[str, Any]) -> None:
+        """Count one terminal job outcome; never raises into the worker.
+
+        Runs only after the result is recorded (a discarded stale claim
+        is not counted — the re-claimed worker's write counts), so each
+        terminal job is counted exactly once. Jobs without an owning
+        organization are never attributed to one.
+        """
+        if self._activity is None or claimed.org is None:
+            return
+        try:
+            self._activity.record_analysis(
+                day=datetime.now(UTC).date(),
+                org_id=claimed.org,
+                route_template=ANALYZE_ROUTE,
+                outcome=classify_analysis(result),
+            )
+        except Exception as e:
+            _LOG.warning("analysis metric dropped: %s", e)
 
     @contextmanager
     def _lease_heartbeat(
@@ -463,7 +498,9 @@ def _openapi_schema(app: FastAPI) -> dict[str, Any]:
 
 
 def create_app(
-    store: RedisJobStore | None = None, engines: Engines | None = None
+    store: RedisJobStore | None = None,
+    engines: Engines | None = None,
+    activity: ActivitySink | None = None,
 ) -> FastAPI:
     """Build the FastAPI app with every route under the ``/api`` prefix.
 
@@ -472,6 +509,9 @@ def create_app(
             ``BLITZID_API_REDIS_URL``. Tests inject a fake.
         engines: Engine singletons to use; default-constructed at
             lifespan startup. Tests inject stubs.
+        activity: Activity metrics sink; default-constructed from
+            ``BLITZID_SAAS_DATABASE_URL`` when auth is enabled. Tests
+            inject a fake.
     """
 
     @asynccontextmanager
@@ -488,7 +528,6 @@ def create_app(
             )
         )
         app_engines = engines if engines is not None else _build_engines()
-        workers = _Workers(job_store, app_engines, config)
         app.state.config = config
         app.state.store = job_store
         app.state.engines = app_engines
@@ -510,9 +549,18 @@ def create_app(
             else None
         )
         app.state.api_auth = api_auth
+        built_activity = (
+            build_activity_sink(config.saas_database_url)
+            if config.auth_required and activity is None
+            else None
+        )
+        app.state.activity = activity if activity is not None else built_activity
+        workers = _Workers(job_store, app_engines, config, app.state.activity)
         workers.start()
         yield
         workers.stop()
+        if built_activity is not None:
+            built_activity.close()
         if api_auth is not None:
             api_auth.close()
 
@@ -545,6 +593,9 @@ def create_app(
 
     @app.exception_handler(SaasError)
     async def _saas_error(request: Request, exc: SaasError) -> JSONResponse:
+        if exc.org_id:
+            request.state.activity_org = exc.org_id
+        request.state.activity_code = exc.code
         headers = (
             {"Retry-After": str(exc.retry_after)}
             if exc.retry_after is not None
@@ -556,6 +607,7 @@ def create_app(
             headers=headers,
         )
 
+    app.add_middleware(ActivityMiddleware)
     app.state.revision = os.environ.get("BLITZID_BUILD_REVISION") or None
     _register_routes(app)
     return app
@@ -667,14 +719,24 @@ _ENGINE_CHECKS: Mapping[str, Callable[[Engines], bool]] = MappingProxyType(
 )
 
 
-def _ensure_engines(types: list[str], engines: Engines) -> None:
+def _engine_unavailable(request: Request, message: str) -> HTTPException:
+    """Build the 400 for a missing engine, tagged for activity metrics.
+
+    The status alone is ambiguous between invalid input and a missing
+    engine; the tag keeps the two apart in the dashboard counts.
+    """
+    request.state.activity_code = "engine_unavailable"
+    return HTTPException(400, message)
+
+
+def _ensure_engines(types: list[str], engines: Engines, request: Request) -> None:
     """Reject analyses whose engine is unavailable (missing weights/zxing)."""
     unavailable = sorted(
         type_name for type_name in types if _ENGINE_CHECKS[type_name](engines)
     )
     if unavailable:
-        raise HTTPException(
-            400,
+        raise _engine_unavailable(
+            request,
             f"analysis engine(s) unavailable: {', '.join(unavailable)}; "
             "ocr/mrz need the RapidOCR engine, barcode the zxing-cpp engine, "
             "face/attributes/antispoof need the YuNet weights "
@@ -685,11 +747,15 @@ def _ensure_engines(types: list[str], engines: Engines) -> None:
 
 
 def _submit_safely(
-    store: RedisJobStore, job_id: str, image: bytes, types: list[str]
+    store: RedisJobStore,
+    job_id: str,
+    image: bytes,
+    types: list[str],
+    org: str | None,
 ) -> None:
     """Submit a job, mapping store failures to 503 + Retry-After."""
     try:
-        store.submit(job_id, image, types)
+        store.submit(job_id, image, types, org)
     except QueueFullError as e:
         raise HTTPException(503, str(e), headers={"Retry-After": "1"}) from e
     except redis.RedisError as e:
@@ -704,7 +770,6 @@ def _register_routes(app: FastAPI) -> None:
 
     @app.post(
         "/api/analyze",
-        dependencies=[Depends(require_api_key)],
         openapi_extra={"security": [{"bearerAuth": []}]},
         status_code=202,
         response_model=JobCreated,
@@ -714,7 +779,9 @@ def _register_routes(app: FastAPI) -> None:
             "Upload one image or PDF and request one or more analysis types. "
             "The job is queued; poll `status_url` until `status` is `done` or "
             "`failed`. A finished result is claim-once, so a second read "
-            "returns `410`.\n\n"
+            "returns `410`. With API-key auth the job binds to the key's "
+            "organization and is readable only with a key from that "
+            "organization.\n\n"
             "Analysis types: `face`, `attributes`, `antispoof`, `ocr`, `mrz`, "
             "`barcode`, `structured`, `consistency`."
         ),
@@ -741,6 +808,7 @@ def _register_routes(app: FastAPI) -> None:
     def submit_job(
         request: Request,
         image: Annotated[UploadFile, File(description="Image or PDF to analyze.")],
+        org: Annotated[str | None, Depends(require_api_key)],
         types: Annotated[
             list[str] | None,
             Form(
@@ -751,21 +819,21 @@ def _register_routes(app: FastAPI) -> None:
             ),
         ] = None,
     ) -> JobCreated:
-        """Submit an analysis job (async-only queue)."""
+        """Submit an analysis job (async-only queue), bound to the
+        authenticated organization."""
         analysis_types = _parse_types(types or [])
-        _ensure_engines(analysis_types, request.app.state.engines)
+        _ensure_engines(analysis_types, request.app.state.engines, request)
         max_bytes = request.app.state.config.max_upload_bytes
         data = image.file.read(max_bytes + 1)
         validate_analyze_upload(data, max_bytes)
         job_id = uuid.uuid4().hex
-        _submit_safely(request.app.state.store, job_id, data, analysis_types)
+        _submit_safely(request.app.state.store, job_id, data, analysis_types, org)
         return JobCreated(
             job_id=job_id, status="queued", status_url=f"/api/jobs/{job_id}"
         )
 
     @app.get(
         "/api/jobs/{job_id}",
-        dependencies=[Depends(require_api_key)],
         openapi_extra={"security": [{"bearerAuth": []}]},
         response_model=None,
         tags=["Jobs"],
@@ -774,14 +842,19 @@ def _register_routes(app: FastAPI) -> None:
             "Returns `queued` or `running` while the job is pending. A "
             "finished job is claim-once: the first read returns its result "
             "with `status: done` (or `failed`), and later reads return `410`; "
-            "unknown ids return `404`."
+            "unknown ids return `404`. With API-key auth, a job owned by "
+            "another organization reads as `404` without claiming its result."
         ),
         responses={
             200: {
                 "model": JobResponse,
                 "description": "Pending status, the claimed result, or a failure.",
             },
-            404: {"description": "Unknown job id."},
+            404: {
+                "description": (
+                    "Unknown job id, or a job owned by another organization."
+                )
+            },
             410: {"description": "Result already claimed or expired."},
         },
     )
@@ -790,10 +863,11 @@ def _register_routes(app: FastAPI) -> None:
             str, Path(description="Job id returned by `POST /api/analyze`.")
         ],
         request: Request,
+        org: Annotated[str | None, Depends(require_api_key)],
     ) -> dict[str, Any]:
         """Poll a job; a done or failed result is claimed by the read."""
         try:
-            snapshot = request.app.state.store.get(job_id)
+            snapshot = request.app.state.store.get(job_id, org)
         except redis.RedisError as e:
             raise HTTPException(
                 503, f"job store unavailable: {e}", headers={"Retry-After": "1"}
@@ -904,8 +978,8 @@ def _register_routes(app: FastAPI) -> None:
         """Compare one face from each image (synchronous)."""
         engines: Engines = request.app.state.engines
         if engines.verifier is None or engines.detector is None:
-            raise HTTPException(
-                400,
+            raise _engine_unavailable(
+                request,
                 "face verification engine unavailable (YuNet detector and "
                 "SFace weights are required)",
             )
@@ -996,8 +1070,8 @@ def _register_routes(app: FastAPI) -> None:
         """Verify one random action across three capture frames."""
         engines: Engines = request.app.state.engines
         if engines.detector is None:
-            raise HTTPException(
-                400, "liveness requires the YuNet detector (face engine)"
+            raise _engine_unavailable(
+                request, "liveness requires the YuNet detector (face engine)"
             )
         action = request.app.state.challenges.consume(challenge_id)
         if action is None:

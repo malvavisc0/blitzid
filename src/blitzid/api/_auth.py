@@ -50,7 +50,12 @@ PLAN_LIMITS: dict[str, tuple[int | None, int | None]] = {
 
 
 class SaasError(Exception):
-    """Authentication/enforcement failure with an OpenAPI error body."""
+    """Structured, fail-closed auth/limit error ready for JSON output.
+
+    ``org_id`` is set only for enforcement errors raised after the key
+    authenticated (plan, rate, quota); unauthenticated errors carry no
+    organization so they are never attributed to one.
+    """
 
     def __init__(
         self,
@@ -59,12 +64,14 @@ class SaasError(Exception):
         message: str,
         *,
         retry_after: int | None = None,
+        org_id: str = "",
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
         self.retry_after = retry_after
+        self.org_id = org_id
 
 
 def _invalid() -> SaasError:
@@ -177,7 +184,12 @@ class PostgresApiAuth:
         if expires is not None and expires <= now:
             raise _invalid()
         if not _entitled(record, now):
-            raise SaasError(403, "plan_required", "An active plan is required.")
+            raise SaasError(
+                403,
+                "plan_required",
+                "An active plan is required.",
+                org_id=str(record.get("org_id") or ""),
+            )
         quota, per_minute = PLAN_LIMITS[str(record["plan"])]
         if not charge_quota:
             quota = None
@@ -320,6 +332,7 @@ class PostgresApiAuth:
                         "rate_limited",
                         "Too many requests.",
                         retry_after=60 - (int(now.timestamp()) % 60),
+                        org_id=org_id,
                     )
             if quota is not None:
                 month = now.strftime("%Y%m")
@@ -340,6 +353,7 @@ class PostgresApiAuth:
                         "quota_exceeded",
                         "Monthly request limit reached.",
                         retry_after=max(1, int((next_month - now).total_seconds())),
+                        org_id=org_id,
                     )
         except redis.RedisError as exc:
             _LOG.error("rate limiting unavailable: %s", exc)
@@ -347,6 +361,7 @@ class PostgresApiAuth:
                 503,
                 "rate_limit_unavailable",
                 "Rate limiting is temporarily unavailable.",
+                org_id=org_id,
             ) from exc
 
     def _month_requests(self, org_id: str, now: datetime) -> int:
@@ -437,11 +452,28 @@ def require_api_key(
     request: Request,
     background: BackgroundTasks,
     authorization: Annotated[str | None, Header()] = None,
-) -> None:
-    """FastAPI dependency for protected routes (no-op when auth is off)."""
+) -> str | None:
+    """FastAPI dependency for protected routes (no-op when auth is off).
+
+    Runs once per request: it authenticates, enforces plan, rate, and
+    quota limits, records usage after the response, and returns the
+    authenticated organization id that binds the request's jobs — the
+    organization is never taken from a client header, parameter, or
+    body.
+
+    Returns:
+        The authenticated organization id, or ``None`` when auth is
+        disabled (self-hosted).
+
+    Raises:
+        SaasError: ``401``/``403``/``429`` on enforcement failures,
+            ``503`` when the enforcement backend is unavailable or the
+            key record carries no organization (fail closed — the
+            request cannot be tenant-bound).
+    """
     config = getattr(request.app.state, "config", None)
     if config is None or not config.auth_required:
-        return
+        return None
     resolver = getattr(request.app.state, "api_auth", None)
     if resolver is None:
         raise SaasError(
@@ -451,6 +483,17 @@ def require_api_key(
     endpoint = getattr(route, "path", "")
     metered = endpoint not in UNMETERED_ENDPOINTS
     usage = resolver.authenticate_and_enforce(authorization, charge_quota=metered)
-    if usage is not None and metered:
-        record, now = usage
+    if usage is None:
+        raise SaasError(
+            503, "auth_unavailable", "Authentication is temporarily unavailable."
+        )
+    record, now = usage
+    org = str(record.get("org_id") or "")
+    if not org:
+        raise SaasError(
+            503, "auth_unavailable", "Authentication is temporarily unavailable."
+        )
+    if metered:
         background.add_task(resolver.record_usage, record, now, endpoint)
+    request.state.activity_org = org
+    return org

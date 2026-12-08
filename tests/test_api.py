@@ -77,8 +77,9 @@ class MemoryJobStore:
     """RedisJobStore-shaped in-process fake (same interface).
 
     Mirrors the real store's lease and registry semantics: claims are
-    token-owned with expiry timestamps, results are claim-once, and
-    the submission registry prunes to a 2x-TTL grace window so expired
+    token-owned with expiry timestamps, results are claim-once, reads
+    are gated on the owning organization when one is given, and the
+    submission registry prunes to a 2x-TTL grace window so expired
     ids become ``missing`` (404), not ``gone`` (410), after the window.
     """
 
@@ -92,6 +93,7 @@ class MemoryJobStore:
         self._results: dict[str, dict[str, Any]] = {}
         self._claims: dict[str, tuple[str, float]] = {}
         self._submitted: dict[str, float] = {}
+        self._owners: dict[str, str] = {}
         self._max_queued = max_queued
         self._ttl = ttl_seconds
         self._lease = lease_seconds
@@ -106,7 +108,9 @@ class MemoryJobStore:
             "stored": len(self._results),
         }
 
-    def submit(self, job_id: str, image: bytes, types: list[str]) -> None:
+    def submit(
+        self, job_id: str, image: bytes, types: list[str], org: str | None = None
+    ) -> None:
         if len(self._queue) >= self._max_queued:
             raise QueueFullError(f"queue is full ({self._max_queued} queued jobs)")
         self._prune_registry()
@@ -114,6 +118,8 @@ class MemoryJobStore:
         self._status[job_id] = "queued"
         self._queue.appendleft(job_id)
         self._submitted[job_id] = _now()
+        if org is not None:
+            self._owners[job_id] = org
 
     def claim(self) -> ClaimedJob | None:
         while self._queue:
@@ -128,7 +134,13 @@ class MemoryJobStore:
             self._processing.append(job_id)
             self._status[job_id] = "running"
             self._claims[job_id] = (token, _now() + self._lease)
-            return ClaimedJob(job_id=job_id, image=job[0], types=job[1], token=token)
+            return ClaimedJob(
+                job_id=job_id,
+                image=job[0],
+                types=job[1],
+                token=token,
+                org=self._owners.get(job_id),
+            )
         return None
 
     def renew(self, job_id: str, token: str) -> bool:
@@ -149,7 +161,9 @@ class MemoryJobStore:
         self._jobs.pop(job_id, None)
         self._status.pop(job_id, None)
 
-    def get(self, job_id: str) -> JobSnapshot:
+    def get(self, job_id: str, org: str | None = None) -> JobSnapshot:
+        if org is not None and self._owners.get(job_id) != org:
+            return JobSnapshot("missing")
         self._prune_registry()
         result = self._results.pop(job_id, None)
         if result is not None:
@@ -190,6 +204,7 @@ class MemoryJobStore:
         for job_id, submitted_at in list(self._submitted.items()):
             if submitted_at <= cutoff:
                 del self._submitted[job_id]
+                self._owners.pop(job_id, None)
 
 
 class _StubDetector:
@@ -483,7 +498,9 @@ class _BrokenStore(MemoryJobStore):
     def ping(self) -> bool:
         return False
 
-    def submit(self, job_id: str, image: bytes, types: list[str]) -> None:
+    def submit(
+        self, job_id: str, image: bytes, types: list[str], org: str | None = None
+    ) -> None:
         raise redis.ConnectionError("Redis is down")
 
 
@@ -1900,6 +1917,24 @@ class TestRedisJobStore:
     def _submit(self, store: RedisJobStore, job_id: str) -> None:
         store.submit(job_id, b"image-bytes", ["face"])
 
+    def _race_gets(
+        self, store: RedisJobStore, job_id: str, orgs: list[str]
+    ) -> list[tuple[str, JobSnapshot]]:
+        """Race concurrent ``get`` calls from several organizations."""
+        barrier = Barrier(len(orgs))
+        snapshots: list[tuple[str, JobSnapshot]] = []
+
+        def read(org: str) -> None:
+            barrier.wait()
+            snapshots.append((org, store.get(job_id, org)))
+
+        threads = [Thread(target=read, args=(org,)) for org in orgs]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        return snapshots
+
     def test_submit_claim_fifo(self) -> None:
         store = self._store()
         self._submit(store, "a")
@@ -1945,6 +1980,59 @@ class TestRedisJobStore:
             thread.join()
         assert [snapshot.status for snapshot in snapshots].count("done") == 1
         assert [snapshot.status for snapshot in snapshots].count("gone") == 7
+
+    def test_other_org_reads_missing_without_consuming_the_result(self) -> None:
+        store = self._store()
+        store.submit("a", b"image-bytes", ["face"], "org-a")
+        claimed = store.claim()
+        assert claimed is not None
+        store.write_result("a", claimed.token, {"state": "done"})
+        intruder = store.get("a", "org-b")
+        assert intruder.status == "missing"
+        assert intruder.result is None
+        assert store.get("a", "org-a").status == "done"
+
+    def test_other_org_reads_missing_while_the_job_is_pending(self) -> None:
+        store = self._store()
+        store.submit("a", b"image-bytes", ["face"], "org-a")
+        assert store.get("a", "org-a").status == "queued"
+        assert store.get("a", "org-b").status == "missing"
+        claimed = store.claim()
+        assert claimed is not None
+        assert store.get("a", "org-a").status == "running"
+        assert store.get("a", "org-b").status == "missing"
+
+    def test_other_org_reads_missing_for_claimed_records(self) -> None:
+        store = self._store()
+        store.submit("a", b"image-bytes", ["face"], "org-a")
+        claimed = store.claim()
+        assert claimed is not None
+        store.write_result("a", claimed.token, {"state": "done"})
+        assert store.get("a", "org-a").status == "done"
+        assert store.get("a", "org-a").status == "gone"
+        assert store.get("a", "org-b").status == "missing"
+
+    def test_ownerless_job_fails_closed_for_orgs(self) -> None:
+        store = self._store()
+        store.submit("a", b"image-bytes", ["face"])
+        claimed = store.claim()
+        assert claimed is not None
+        store.write_result("a", claimed.token, {"state": "done"})
+        assert store.get("a", "org-a").status == "missing"
+        assert store.get("a").status == "done"
+
+    def test_concurrent_org_claims_have_one_owner_winner(self) -> None:
+        store = self._store()
+        store.submit("a", b"image-bytes", ["face"], "org-a")
+        claimed = store.claim()
+        assert claimed is not None
+        store.write_result("a", claimed.token, {"state": "done"})
+        snapshots = self._race_gets(store, "a", ["org-a"] * 4 + ["org-b"] * 4)
+        owners = [s.status for org, s in snapshots if org == "org-a"]
+        intruders = [s.status for org, s in snapshots if org == "org-b"]
+        assert owners.count("done") == 1
+        assert owners.count("gone") == 3
+        assert intruders == ["missing"] * 4
 
     def test_unknown_id_missing(self) -> None:
         assert self._store().get("nope").status == "missing"

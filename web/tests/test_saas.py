@@ -30,7 +30,9 @@ from app.cache import KeyCache
 from app.config import Settings
 from app.main import create_app
 from app.models import (
+    AnalysisOutcomeDaily,
     ApiKey,
+    ApiRequestDaily,
     Identity,
     Membership,
     Organization,
@@ -1134,3 +1136,237 @@ def test_webhook_rejects_bad_signature(client: TestClient) -> None:
         headers={"stripe-signature": "wrong"},
     )
     assert response.status_code == 400
+
+
+def _seed_request_day(
+    app: Any,
+    org_id: Any,
+    day: Any,
+    route: str = "/api/analyze",
+    success_2xx: int = 0,
+    accepted_202: int = 0,
+    invalid_input: int = 0,
+    rate_limited: int = 0,
+    quota_limited: int = 0,
+    service_error_5xx: int = 0,
+    other: int = 0,
+) -> None:
+    with app.state.db.session_factory() as db:
+        db.add(
+            ApiRequestDaily(
+                org_id=org_id,
+                day=day,
+                route_template=route,
+                success_2xx=success_2xx,
+                accepted_202=accepted_202,
+                invalid_input=invalid_input,
+                rate_limited=rate_limited,
+                quota_limited=quota_limited,
+                service_error_5xx=service_error_5xx,
+                other=other,
+            )
+        )
+        db.commit()
+
+
+def _seed_analysis_day(
+    app: Any,
+    org_id: Any,
+    day: Any,
+    completed: int = 0,
+    partial: int = 0,
+    failed: int = 0,
+) -> None:
+    with app.state.db.session_factory() as db:
+        db.add(
+            AnalysisOutcomeDaily(
+                org_id=org_id,
+                day=day,
+                route_template="/api/analyze",
+                completed=completed,
+                partial=partial,
+                failed=failed,
+            )
+        )
+        db.commit()
+
+
+def test_dashboard_activity_shows_no_data_without_aggregates(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    dashboard = client.get("/dashboard").text
+    assert 'id="activity-title">API activity</h2>' in dashboard
+    assert "Last 7 days (UTC)" in dashboard
+    assert "No data yet" in dashboard
+    assert 'href="/docs">Read the API docs</a>' in dashboard
+    assert 'class="activity-days"' not in dashboard
+    assert "Accepted submissions" not in dashboard
+
+
+def test_dashboard_activity_shows_counts_percentages_and_labels(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    org_id = _org_id(app)
+    today = utcnow().date()
+    _seed_request_day(
+        app,
+        org_id,
+        today,
+        success_2xx=11,
+        accepted_202=3,
+        invalid_input=2,
+        rate_limited=1,
+        quota_limited=1,
+        service_error_5xx=2,
+        other=1,
+    )
+    _seed_analysis_day(app, org_id, today, completed=5, partial=1, failed=1)
+    dashboard = client.get("/dashboard").text
+    assert "No data yet" not in dashboard
+    assert "Recorded requests" in dashboard
+    assert "Successful responses (2xx)" in dashboard
+    assert "<strong>61.1%</strong> 11 of 18" in dashboard
+    assert "Service errors (5xx)" in dashboard
+    assert 'class="activity-error-count">2</strong>' in dashboard
+    assert "11.1%" in dashboard
+    assert "7 jobs finished" in dashboard
+    assert 'class="activity-outcomes__bar" aria-hidden="true"' in dashboard
+    for label, count in (("Completed", 5), ("Partial", 1), ("Failed", 1)):
+        assert re.search(rf"<dt>{label}</dt>\s*<dd>{count}</dd>", dashboard)
+    breakdown = dashboard.split('<details class="activity-details">', 1)[1].split(
+        "</details>", 1
+    )[0]
+    assert "<summary>Request breakdown</summary>" in breakdown
+    for label, count in (
+        ("Accepted submissions (202)", 3),
+        ("Invalid input", 2),
+        ("Rate-limit hits", 1),
+        ("Quota-limit hits", 1),
+        ("Other responses", 1),
+    ):
+        assert re.search(
+            rf"<dt>{re.escape(label)}</dt>\s*<dd><strong>{count}</strong></dd>",
+            breakdown,
+        )
+    assert "A 202 counts as a successful request when the job is queued" in breakdown
+    assert "Earliest data:" in dashboard
+    assert f'<time datetime="{today.isoformat()}">{today:%b %d, %Y}</time>' in dashboard
+    assert "Excludes job polls and health checks." in dashboard
+
+
+def test_dashboard_activity_aggregates_days_and_routes_in_the_window(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    org_id = _org_id(app)
+    today = utcnow().date()
+    _seed_request_day(
+        app, org_id, today - timedelta(days=6), route="/api/analyze", success_2xx=4
+    )
+    _seed_request_day(
+        app,
+        org_id,
+        today - timedelta(days=1),
+        route="/api/verify",
+        success_2xx=6,
+        service_error_5xx=2,
+    )
+    _seed_request_day(app, org_id, today - timedelta(days=8), success_2xx=100, other=7)
+    _seed_analysis_day(app, org_id, today - timedelta(days=6), completed=1)
+    _seed_analysis_day(app, org_id, today - timedelta(days=30), completed=99)
+    dashboard = client.get("/dashboard").text
+    assert "<strong>83.3%</strong> 10 of 12" in dashboard
+    assert "1 job finished" in dashboard
+    start = today - timedelta(days=30)
+    assert f'<time datetime="{start.isoformat()}">{start:%b %d, %Y}</time>' in dashboard
+    assert "Other responses" not in dashboard
+
+
+def test_dashboard_activity_is_scoped_to_the_organization(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    org_id = _org_id(app)
+    today = utcnow().date()
+    _seed_request_day(app, org_id, today, success_2xx=5, accepted_202=2)
+    _seed_analysis_day(app, org_id, today, completed=2)
+    with app.state.db.session_factory() as db:
+        other = Organization(name="Other Co")
+        db.add(other)
+        db.commit()
+        other_id = other.id
+    _seed_request_day(app, other_id, today, success_2xx=999999, accepted_202=999999)
+    _seed_analysis_day(app, other_id, today, completed=999999)
+    dashboard = client.get("/dashboard").text
+    assert "<strong>100.0%</strong> 5 of 5" in dashboard
+    assert "2 jobs finished" in dashboard
+    assert "999,999" not in dashboard
+
+
+def test_dashboard_activity_does_not_backfill_days_before_collection(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    org_id = _org_id(app)
+    today = utcnow().date()
+    _seed_request_day(app, org_id, today - timedelta(days=1), success_2xx=3)
+    dashboard = client.get("/dashboard").text
+    start = today - timedelta(days=1)
+    assert f'<time datetime="{start.isoformat()}">{start:%b %d, %Y}</time>' in dashboard
+    assert dashboard.count("activity-day--gap") == 5
+    assert 'class="activity-day activity-day--zero activity-day--today"' in dashboard
+    assert "Dashes mark days before collection." in dashboard
+    assert "No analyses finished in this period." in dashboard
+    assert "No data yet" not in dashboard
+
+
+@pytest.mark.parametrize("analysis_only", [False, True])
+def test_dashboard_activity_omits_request_rates_without_requests_in_window(
+    app: Any, client: TestClient, analysis_only: bool
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    org_id = _org_id(app)
+    today = utcnow().date()
+    _seed_request_day(app, org_id, today - timedelta(days=8), success_2xx=42)
+    if analysis_only:
+        _seed_analysis_day(app, org_id, today, completed=1)
+    dashboard = client.get("/dashboard").text
+    assert "Successful responses (2xx)" not in dashboard
+    assert "Request breakdown" not in dashboard
+    assert 'class="activity-days"' not in dashboard
+    if analysis_only:
+        assert "No requests recorded in this period." in dashboard
+        assert "1 job finished" in dashboard
+    else:
+        assert "No activity in the last 7 days" in dashboard
+
+
+def test_activity_schema_collects_no_request_detail() -> None:
+    assert {column.name for column in ApiRequestDaily.__table__.columns} == {
+        "org_id",
+        "day",
+        "route_template",
+        "success_2xx",
+        "accepted_202",
+        "invalid_input",
+        "rate_limited",
+        "quota_limited",
+        "service_error_5xx",
+        "other",
+    }
+    assert {column.name for column in AnalysisOutcomeDaily.__table__.columns} == {
+        "org_id",
+        "day",
+        "route_template",
+        "completed",
+        "partial",
+        "failed",
+    }

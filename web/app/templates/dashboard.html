@@ -320,6 +320,107 @@
           <p class="empty-state">No requests recorded this month.</p>
           {% endif %}
         </section>
+
+        <section class="app-panel activity-panel" id="api-activity" aria-labelledby="activity-title">
+          {% set window_days = activity.daily | length %}
+          <div class="app-panel__head">
+            <h2 id="activity-title">API activity</h2>
+            <div class="app-meta">Last {{ window_days }} days (UTC)</div>
+          </div>
+          {% if not activity.requests_total and not activity.analyses_total %}
+          <div class="activity-empty">
+            <div>
+              <h3>{% if activity.collection_start %}No activity in the last {{ window_days }} days{% else %}No data yet{% endif %}</h3>
+              <p class="app-meta">Request counts and analysis outcomes appear here as you use the API.</p>
+            </div>
+            <a class="button button--soft" href="/docs">Read the API docs</a>
+          </div>
+          {% else %}
+          <div class="activity-layout">
+            <div class="activity-trend">
+              <h3>Recorded requests</h3>
+              {% if activity.requests_total %}
+              <p class="app-metric"><strong>{{ "{:,}".format(activity.requests_total) }}</strong></p>
+              <ol class="activity-days" role="list" aria-label="Daily request counts (UTC)">
+                {% for day in activity.daily %}
+                <li class="activity-day{% if day.count is none %} activity-day--gap{% elif not day.count %} activity-day--zero{% endif %}{% if loop.last %} activity-day--today{% endif %}">
+                  <time datetime="{{ day.date.isoformat() }}"{% if loop.last %} aria-current="date"{% endif %}>
+                    <span aria-hidden="true">{{ 'Today' if loop.last else day.date.strftime('%a') ~ ' ' ~ day.date.day }}</span>
+                    <span class="visually-hidden">{{ day.date.strftime('%B %d, %Y') }}:</span>
+                  </time>
+                  <span class="activity-day__count">
+                    {% if day.count is none %}<span aria-hidden="true">&ndash;</span><span class="visually-hidden">Before collection started</span>
+                    {% else %}{{ "{:,}".format(day.count) }}<span class="visually-hidden"> requests</span>{% endif %}
+                  </span>
+                  <span class="activity-day__plot" aria-hidden="true">
+                    <span class="activity-day__bar"{% if day.count %} style="--h: {{ day.count / activity.peak * 100 }}%"{% endif %}></span>
+                  </span>
+                </li>
+                {% endfor %}
+              </ol>
+              {% if activity.daily[0].count is none %}<p class="app-meta activity-footnote">Dashes mark days before collection.</p>{% endif %}
+              {% else %}
+              <p class="app-meta">No requests recorded in this period.</p>
+              {% endif %}
+            </div>
+            <div>
+              {% if activity.requests_total %}
+              <div class="activity-health">
+                <h3>Successful responses (2xx)</h3>
+                <p class="app-metric"><strong>{{ activity.success_share }}%</strong> {{ "{:,}".format(activity.success_count) }} of {{ "{:,}".format(activity.requests_total) }}</p>
+                <dl class="activity-rows">
+                  <div>
+                    <dt>Service errors (5xx)</dt>
+                    <dd><strong{% if activity.error_count %} class="activity-error-count"{% endif %}>{{ "{:,}".format(activity.error_count) }}</strong> <span class="app-meta">{{ activity.error_share }}%</span></dd>
+                  </div>
+                </dl>
+              </div>
+              {% endif %}
+              <div class="activity-outcomes">
+                <div class="activity-outcomes__head">
+                  <h3>Analysis outcomes</h3>
+                  {% if activity.analyses_total %}<span class="app-meta">{{ "{:,}".format(activity.analyses_total) }} {{ "job" if activity.analyses_total == 1 else "jobs" }} finished</span>{% endif %}
+                </div>
+                {% if activity.analyses_total %}
+                <div class="activity-outcomes__bar" aria-hidden="true">
+                  {% for row in activity.analysis_rows if row.count %}<span class="activity-outcome--{{ row.outcome }}" style="flex-grow: {{ row.count }}"></span>{% endfor %}
+                </div>
+                <dl class="activity-outcomes__legend">
+                  {% for row in activity.analysis_rows %}
+                  <div class="activity-outcome--{{ row.outcome }}">
+                    <dt>{{ row.label }}</dt>
+                    <dd>{{ "{:,}".format(row.count) }}</dd>
+                  </div>
+                  {% endfor %}
+                </dl>
+                {% else %}
+                <p class="app-meta">No analyses finished in this period.</p>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+          {% if activity.requests_total %}
+          <details class="activity-details">
+            <summary>Request breakdown</summary>
+            <dl class="activity-rows">
+              {% for row in activity.request_rows %}
+              <div>
+                <dt>{{ row.label }}</dt>
+                <dd><strong>{{ "{:,}".format(row.count) }}</strong></dd>
+              </div>
+              {% endfor %}
+            </dl>
+            <p class="app-meta">A 202 counts as a successful request when the job is queued, not when the analysis finishes.</p>
+          </details>
+          {% endif %}
+          {% endif %}
+          {% if activity.collection_start %}
+          <p class="app-meta activity-footnote">
+            Earliest data: <time datetime="{{ activity.collection_start.isoformat() }}">{{ activity.collection_start.strftime('%b %d, %Y') }}</time> (UTC).
+            Excludes job polls and health checks.
+          </p>
+          {% endif %}
+        </section>
       </div>
     </main>
 

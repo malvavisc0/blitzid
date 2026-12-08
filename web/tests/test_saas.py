@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -42,6 +42,8 @@ from app.models import (
     User,
     utcnow,
 )
+from app.plans import limits_for
+from app.routes.dashboard import _usage_projection
 
 CSRF_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
 KEY_RE = re.compile(r"blz_live_[A-Za-z0-9_-]{8}\.[A-Za-z0-9_-]+")
@@ -235,7 +237,26 @@ def test_login_page_links_providers(
     assert "mrz-plate" not in response.text
 
 
-def test_signed_in_navigation_follows_the_user_across_pages(client: TestClient) -> None:
+def _assert_signed_in_header(header: str, token: str) -> None:
+    assert 'href="/dashboard"' in header
+    assert 'href="/docs"' not in header
+    assert 'href="/#pricing"' not in header
+    assert 'href="/#faq"' not in header
+    assert 'action="/auth/logout"' in header
+    assert f'name="csrf_token" value="{token}"' in header
+
+
+def _assert_dashboard_header(header: str, page: str) -> None:
+    github_link = 'href="https://github.com/malvavisc0/blitzid"'
+    assert 'href="/dashboard" aria-current="page"' in header
+    assert github_link not in header
+    assert '<footer class="site-footer">' not in page
+    footer = page.split('<footer class="app-footer">', 1)[1]
+    assert github_link in footer
+    assert 'href="/docs">API docs</a>' in footer
+
+
+def test_signed_in_header_tracks_the_current_page(client: TestClient) -> None:
     _login(client)
     token = _csrf(client)
     github_link = 'href="https://github.com/malvavisc0/blitzid"'
@@ -243,36 +264,33 @@ def test_signed_in_navigation_follows_the_user_across_pages(client: TestClient) 
         response = client.get(path)
         assert response.text.count('<header class="site-header">') == 1
         header = response.text.split("</header>", 1)[0]
-        assert 'href="/dashboard"' in header
-        assert 'href="/docs"' not in header
-        assert 'href="/#pricing"' not in header
-        assert 'href="/#faq"' not in header
-        assert 'action="/auth/logout"' in header
-        assert f'name="csrf_token" value="{token}"' in header
+        _assert_signed_in_header(header, token)
         assert 'href="/login"' not in response.text
         assert response.headers["cache-control"] == "no-store"
         if path == "/dashboard":
-            assert 'href="/dashboard" aria-current="page"' in header
-            assert github_link not in header
-            assert '<footer class="site-footer">' not in response.text
-            footer = response.text.split('<footer class="app-footer">', 1)[1]
-            assert github_link in footer
-            assert 'href="/docs">API docs</a>' in footer
+            _assert_dashboard_header(header, response.text)
         else:
             assert github_link in header
             assert "<span>GitHub</span>" in header
 
+
+def test_docs_page_skips_the_app_chrome(client: TestClient) -> None:
+    _login(client)
     docs = client.get("/docs")
     assert docs.status_code == 200
     assert "/static/scalar.js" in docs.text
     assert '<header class="site-header">' not in docs.text
     assert 'class="skip-link"' not in docs.text
 
+
+def test_signed_in_entry_points_logout(client: TestClient) -> None:
+    _login(client)
+    token = _csrf(client)
     assert 'href="/dashboard">Open dashboard</a>' in client.get("/").text
     login = client.get("/login", follow_redirects=False)
     assert login.headers["location"] == "/dashboard"
     home = client.post("/auth/logout", data={"csrf_token": token})
-    assert 'href="/login"' in home.text
+    assert 'href="/login">' in home.text
     assert 'action="/auth/logout"' not in home.text
 
 
@@ -381,6 +399,20 @@ def test_canceled_plan_shows_keys_suspended_until_resubscribe(
     assert "Create key" in dashboard.text
 
 
+def _assert_noindex_head(text: str) -> None:
+    head = text.split("</head>", 1)[0]
+    assert '<meta name="robots" content="noindex" />' in head
+    assert 'rel="canonical"' not in head
+    assert 'property="og:' not in head
+
+
+def _assert_key_stored_as_hash(app: Any, plaintext: str) -> None:
+    with app.state.db.session_factory() as db:
+        key = db.scalars(select(ApiKey)).one()
+        assert key.secret_hash not in plaintext
+        assert key.name == "Prod"
+
+
 def test_create_key_shows_plaintext_once(app: Any, client: TestClient) -> None:
     _login(client)
     _activate(app, plan="starter")
@@ -392,21 +424,14 @@ def test_create_key_shows_plaintext_once(app: Any, client: TestClient) -> None:
     assert response.status_code == 200
     assert "shown once" in response.text
     assert response.headers["cache-control"] == "no-store"
-    head = response.text.split("</head>", 1)[0]
-    assert '<meta name="robots" content="noindex" />' in head
-    assert 'rel="canonical"' not in head and 'property="og:' not in head
+    _assert_noindex_head(response.text)
     match = KEY_RE.search(response.text)
     assert match is not None
     plaintext = match.group(0)
-    with app.state.db.session_factory() as db:
-        key = db.scalars(select(ApiKey)).one()
-        assert key.secret_hash not in plaintext
-        assert key.name == "Prod"
+    _assert_key_stored_as_hash(app, plaintext)
     dashboard = client.get("/dashboard")
     assert plaintext not in dashboard.text
-    head = dashboard.text.split("</head>", 1)[0]
-    assert '<meta name="robots" content="noindex" />' in head
-    assert 'rel="canonical"' not in head and 'property="og:' not in head
+    _assert_noindex_head(dashboard.text)
     assert "blz_live_" in dashboard.text
 
 
@@ -456,18 +481,17 @@ def test_dashboard_shows_endpoint_usage(app: Any, client: TestClient) -> None:
     dashboard = client.get("/dashboard").text
     assert 'Member since <time datetime="2024-05">May 2024</time>' in dashboard
     assert usage_day.strftime("%B %Y (UTC)") in dashboard
-    assert 'id="endpoints-title">Requests by endpoint</h2>' in dashboard
+    assert 'id="endpoints-title">Metered requests</h2>' in dashboard
     assert "/api/analyze" in dashboard
     assert "/api/barcode" in dashboard
     assert ">12<" in dashboard
 
 
-def test_dashboard_shows_usage_without_an_empty_chart(
+def test_dashboard_usage_hides_the_chart_without_requests(
     app: Any, client: TestClient
 ) -> None:
     _login(client)
     _activate(app)
-    token = _csrf(client)
     dashboard = client.get("/dashboard").text
     assert "Current plan" in dashboard
     assert 'href="/docs">API docs</a>' in dashboard
@@ -477,6 +501,13 @@ def test_dashboard_shows_usage_without_an_empty_chart(
     assert "Quickstart" not in dashboard
     assert 'class="usage-chart"' not in dashboard
 
+
+def test_dashboard_usage_warns_when_the_quota_is_reached(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app)
+    token = _csrf(client)
     client.post("/dashboard/keys", data={"csrf_token": token})
     with app.state.db.session_factory() as db:
         key = db.scalars(select(ApiKey)).one()
@@ -510,6 +541,26 @@ def test_enterprise_dashboard_shows_unlimited_plan_limits(
     assert "Quota resets" not in dashboard.text
 
 
+def _assert_key_rotating(rotated: Any, dashboard: str) -> None:
+    assert rotated.status_code == 200
+    assert "Key rotated" in rotated.text
+    assert 'class="status status--warning">Rotating</span>' in dashboard
+
+
+def _assert_rotation_created_a_second_key(app: Any, old_id: Any) -> None:
+    with app.state.db.session_factory() as db:
+        keys = list(db.scalars(select(ApiKey)))
+        assert len(keys) == 2
+        old = db.get(ApiKey, old_id)
+        assert old is not None and old.expires_at is not None
+
+
+def _assert_key_revoked(app: Any, key_id: Any) -> None:
+    with app.state.db.session_factory() as db:
+        key = db.get(ApiKey, key_id)
+        assert key is not None and key.revoked_at is not None
+
+
 def test_rotate_and_revoke(app: Any, client: TestClient) -> None:
     _login(client)
     _activate(app, plan="starter")
@@ -523,18 +574,10 @@ def test_rotate_and_revoke(app: Any, client: TestClient) -> None:
     rotated = client.post(
         f"/dashboard/keys/{old_id}/rotate", data={"csrf_token": token}
     )
-    assert rotated.status_code == 200
-    assert "Key rotated" in rotated.text
-    assert (
-        'class="status status--warning">Rotating</span>'
-        in client.get("/dashboard").text
-    )
+    _assert_key_rotating(rotated, client.get("/dashboard").text)
+    _assert_rotation_created_a_second_key(app, old_id)
     with app.state.db.session_factory() as db:
         keys = list(db.scalars(select(ApiKey)))
-        assert len(keys) == 2
-        old = db.get(ApiKey, old_id)
-        assert old is not None and old.expires_at is not None
-
     new_id = next(k.id for k in keys if k.id != old_id)
     revoked = client.post(
         f"/dashboard/keys/{new_id}/revoke",
@@ -542,9 +585,7 @@ def test_rotate_and_revoke(app: Any, client: TestClient) -> None:
         follow_redirects=False,
     )
     assert revoked.status_code == 303
-    with app.state.db.session_factory() as db:
-        key = db.get(ApiKey, new_id)
-        assert key is not None and key.revoked_at is not None
+    _assert_key_revoked(app, new_id)
     assert "Revoked" in client.get("/dashboard").text
 
 
@@ -591,12 +632,9 @@ def test_legacy_billing_return_waits_for_checkout_sync(client: TestClient) -> No
     assert 'action="/billing/checkout"' not in dashboard
 
 
-def test_plan_switch_uses_stripe_instead_of_checkout(
-    app: Any, client: TestClient
-) -> None:
+def test_compare_plans_lists_only_upgrade_targets(app: Any, client: TestClient) -> None:
     _login(client)
     _activate(app)
-    token = _csrf(client)
     dashboard = client.get("/dashboard")
     compare_link = 'href="/dashboard?plans=1#plan-options">Compare plans</a>'
     assert compare_link in dashboard.text
@@ -608,6 +646,13 @@ def test_plan_switch_uses_stripe_instead_of_checkout(
     assert "Switch to Pro" in compare.text
     assert "Switch to Starter" not in compare.text
 
+
+def test_plan_switch_uses_stripe_instead_of_checkout(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app)
+    token = _csrf(client)
     assert client.post("/billing/change-plan", data={"plan": "pro"}).status_code == 403
     checkout = client.post(
         "/billing/checkout",
@@ -636,9 +681,7 @@ def test_plan_switch_uses_stripe_instead_of_checkout(
         assert db.scalars(select(Organization.plan)).one() == "starter"
 
 
-def test_cancel_plan_opens_stripe_confirmation_without_disabling_access(
-    app: Any, client: TestClient
-) -> None:
+def test_cancel_requires_an_active_subscription(app: Any, client: TestClient) -> None:
     anonymous = client.post("/billing/cancel", follow_redirects=False)
     assert anonymous.headers["location"] == "/login"
     _login(client)
@@ -648,6 +691,12 @@ def test_cancel_plan_opens_stripe_confirmation_without_disabling_access(
     )
     assert unplanned.headers["location"] == "/dashboard?error=cancel-unavailable"
 
+
+def test_cancel_plan_opens_stripe_confirmation_without_disabling_access(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    token = _csrf(client)
     _activate(app)
     dashboard = client.get("/dashboard").text
     assert (
@@ -849,6 +898,36 @@ def test_local_billing_requires_explicit_opt_in(app: Any, client: TestClient) ->
     assert checkout.headers["location"] == "/dashboard?error=checkout"
 
 
+def _assert_switched_plan(
+    switched: Any, target: str, expected_limits: tuple[str, ...]
+) -> None:
+    assert "Plan changed locally" in switched.text
+    assert f"<strong>{target.capitalize()}</strong>" in switched.text
+    summary = switched.text.split('aria-labelledby="current-plan">', 1)[1].split(
+        "</section>", 1
+    )[0]
+    assert "Local preview. No payment is taken." not in summary
+    for label, value in zip(
+        ("Requests / month", "Requests / minute", "Active API keys"),
+        expected_limits,
+        strict=True,
+    ):
+        assert re.search(rf"<dt>{label}</dt>\s*<dd>{value}</dd>", summary)
+
+
+def _assert_keys_over_limit(switched: Any) -> None:
+    assert "2 of 1 active" in switched.text
+    assert "Revoke extra keys or wait for rotating keys to expire." in switched.text
+    assert 'action="/dashboard/keys"' not in switched.text
+
+
+def _assert_plan_switched_in_db(app: Any, target: str, period_end: Any) -> None:
+    with app.state.db.session_factory() as db:
+        org = db.scalars(select(Organization)).one()
+        assert (org.plan, org.current_period_end) == (target, period_end)
+        assert db.scalar(select(func.count()).select_from(ApiKey)) == 2
+
+
 def test_local_plan_switch_keeps_billing_period_and_existing_keys(
     app: Any, client: TestClient
 ) -> None:
@@ -871,29 +950,10 @@ def test_local_plan_switch_keeps_billing_period_and_existing_keys(
         switched = client.post(
             "/billing/change-plan", data={"plan": target, "csrf_token": token}
         )
-        assert "Plan changed locally" in switched.text
-        assert f"<strong>{target.capitalize()}</strong>" in switched.text
-        summary = switched.text.split('aria-labelledby="current-plan">', 1)[1].split(
-            "</section>", 1
-        )[0]
-        assert "Local preview. No payment is taken." not in summary
-        for label, value in zip(
-            ("Requests / month", "Requests / minute", "Active API keys"),
-            expected_limits,
-            strict=True,
-        ):
-            assert re.search(rf"<dt>{label}</dt>\s*<dd>{value}</dd>", summary)
+        _assert_switched_plan(switched, target, expected_limits)
         if target == "starter":
-            assert "2 of 1 active" in switched.text
-            assert (
-                "Revoke extra keys or wait for rotating keys to expire."
-                in switched.text
-            )
-            assert 'action="/dashboard/keys"' not in switched.text
-        with app.state.db.session_factory() as db:
-            org = db.scalars(select(Organization)).one()
-            assert (org.plan, org.current_period_end) == (target, period_end)
-            assert db.scalar(select(func.count()).select_from(ApiKey)) == 2
+            _assert_keys_over_limit(switched)
+        _assert_plan_switched_in_db(app, target, period_end)
 
     app.state.settings = replace(app.state.settings, environment="production")
     disabled = client.post(
@@ -902,6 +962,30 @@ def test_local_plan_switch_keeps_billing_period_and_existing_keys(
         follow_redirects=False,
     )
     assert disabled.headers["location"] == "/dashboard?error=change-unavailable"
+
+
+def _assert_cancellation_confirmation(confirmation: Any) -> None:
+    assert "Cancel preview plan?" in confirmation.text
+    assert "API access stops immediately. Your account and keys are kept." in (
+        confirmation.text
+    )
+    assert "Keep plan" in confirmation.text
+    assert "Usage this month" in confirmation.text
+
+
+def _assert_preview_canceled(app: Any, canceled: Any) -> None:
+    assert "Preview plan canceled" in canceled.text
+    assert "Choose a plan" in canceled.text
+    assert "Usage this month" not in canceled.text
+    with app.state.db.session_factory() as db:
+        org = db.scalars(select(Organization)).one()
+        assert (org.plan, org.subscription_status, org.current_period_end) == (
+            "none",
+            "canceled",
+            None,
+        )
+        assert db.scalar(select(func.count()).select_from(ApiKey)) == 1
+        assert db.scalar(select(func.count()).select_from(User)) == 1
 
 
 def test_preview_cancel_requires_confirmation_and_keeps_account_and_keys(
@@ -916,12 +1000,7 @@ def test_preview_cancel_requires_confirmation_and_keeps_account_and_keys(
     assert client.post("/dashboard/keys", data=data).status_code == 200
 
     confirmation = client.post("/billing/cancel", data=data)
-    assert "Cancel preview plan?" in confirmation.text
-    assert "API access stops immediately. Your account and keys are kept." in (
-        confirmation.text
-    )
-    assert "Keep plan" in confirmation.text
-    assert "Usage this month" in confirmation.text
+    _assert_cancellation_confirmation(confirmation)
 
     development_settings = app.state.settings
     app.state.settings = replace(development_settings, environment="production")
@@ -931,18 +1010,7 @@ def test_preview_cancel_requires_confirmation_and_keeps_account_and_keys(
     app.state.settings = development_settings
 
     canceled = client.post("/billing/cancel", data=data)
-    assert "Preview plan canceled" in canceled.text
-    assert "Choose a plan" in canceled.text
-    assert "Usage this month" not in canceled.text
-    with app.state.db.session_factory() as db:
-        org = db.scalars(select(Organization)).one()
-        assert (org.plan, org.subscription_status, org.current_period_end) == (
-            "none",
-            "canceled",
-            None,
-        )
-        assert db.scalar(select(func.count()).select_from(ApiKey)) == 1
-        assert db.scalar(select(func.count()).select_from(User)) == 1
+    _assert_preview_canceled(app, canceled)
 
 
 def test_plan_selection_still_fails_without_stripe_in_production(
@@ -995,6 +1063,34 @@ def test_webhook_activates_and_is_idempotent(app: Any, client: TestClient) -> No
         assert db.scalar(select(func.count()).select_from(StripeEvent)) == 1
 
 
+def _assert_scheduled_ending(dashboard: str, end: Any) -> None:
+    assert 'class="status status--warning">Ending</span>' in dashboard
+    assert f'datetime="{end.isoformat()}"' in dashboard
+    assert "Your plan won't renew" in dashboard
+    assert "Stripe is syncing" not in dashboard
+    assert "Usage this month" in dashboard
+    assert "Manage billing" in dashboard
+    assert "Cancel plan" not in dashboard and "Compare plans" not in dashboard
+
+
+def _assert_expired_plan(expired: str) -> None:
+    assert "API access has stopped" in expired
+    assert "Usage this month" not in expired
+    assert 'action="/billing/checkout"' not in expired
+
+
+def _assert_ended_org_state(app: Any) -> None:
+    with app.state.db.session_factory() as db:
+        org = db.scalars(select(Organization)).one()
+        assert (org.plan, org.subscription_status, org.cancel_at) == (
+            "none",
+            "canceled",
+            None,
+        )
+        assert org.stripe_customer_id == "cus_test"
+        assert db.scalar(select(func.count()).select_from(ApiKey)) == 1
+
+
 @pytest.mark.parametrize("flexible", [False, True])
 def test_webhook_syncs_scheduled_cancellation_and_plan_end(
     app: Any, client: TestClient, flexible: bool
@@ -1031,23 +1127,13 @@ def test_webhook_syncs_scheduled_cancellation_and_plan_end(
         {"cancel_at": end.timestamp()} if flexible else {"cancel_at_period_end": True}
     )
     notify("evt_scheduled", **scheduled)
-    dashboard = client.get("/dashboard?billing=cancellation").text
-    assert 'class="status status--warning">Ending</span>' in dashboard
-    assert f'datetime="{end.isoformat()}"' in dashboard
-    assert "Your plan won't renew" in dashboard
-    assert "Stripe is syncing" not in dashboard
-    assert "Usage this month" in dashboard
-    assert "Manage billing" in dashboard
-    assert "Cancel plan" not in dashboard and "Compare plans" not in dashboard
+    _assert_scheduled_ending(client.get("/dashboard?billing=cancellation").text, end)
 
     notify("evt_resumed", cancel_at=None, cancel_at_period_end=False)
     assert ">Cancel plan</button>" in client.get("/dashboard").text
 
     notify("evt_expired", cancel_at=(utcnow() - timedelta(minutes=1)).timestamp())
-    expired = client.get("/dashboard").text
-    assert "API access has stopped" in expired
-    assert "Usage this month" not in expired
-    assert 'action="/billing/checkout"' not in expired
+    _assert_expired_plan(client.get("/dashboard").text)
 
     notify("evt_deleted", "deleted", status="canceled")
     final_invoice_failure = client.post(
@@ -1061,15 +1147,7 @@ def test_webhook_syncs_scheduled_cancellation_and_plan_end(
     ended = client.get("/dashboard").text
     assert "Your previous plan has ended" in ended
     assert "Manage billing" in ended and "Choose a plan" in ended
-    with app.state.db.session_factory() as db:
-        org = db.scalars(select(Organization)).one()
-        assert (org.plan, org.subscription_status, org.cancel_at) == (
-            "none",
-            "canceled",
-            None,
-        )
-        assert org.stripe_customer_id == "cus_test"
-        assert db.scalar(select(func.count()).select_from(ApiKey)) == 1
+    _assert_ended_org_state(app)
 
 
 def test_webhook_subscription_and_invoice_updates(app: Any, client: TestClient) -> None:
@@ -1205,6 +1283,47 @@ def test_dashboard_activity_shows_no_data_without_aggregates(
     assert "Accepted submissions" not in dashboard
 
 
+def _assert_activity_health(dashboard: str) -> None:
+    assert "Recorded requests" in dashboard
+    assert "Successful responses (2xx)" in dashboard
+    assert "<strong>61.1%</strong> 11 of 18" in dashboard
+    assert "Service errors (5xx)" in dashboard
+    assert 'class="activity-error-count">2</strong>' in dashboard
+    assert "11.1%" in dashboard
+
+
+def _assert_activity_outcomes(dashboard: str) -> None:
+    assert "7 jobs finished" in dashboard
+    assert 'class="activity-outcomes__bar" aria-hidden="true"' in dashboard
+    for label, count in (("Completed", 5), ("Partial", 1), ("Failed", 1)):
+        assert re.search(rf"<dt>{label}</dt>\s*<dd>{count}</dd>", dashboard)
+
+
+def _assert_activity_breakdown(dashboard: str) -> None:
+    breakdown = dashboard.split('<details class="activity-details">', 1)[1].split(
+        "</details>", 1
+    )[0]
+    assert "<summary>Request breakdown</summary>" in breakdown
+    for label, count in (
+        ("Accepted submissions (202)", 3),
+        ("Invalid input", 2),
+        ("Rate-limit hits", 1),
+        ("Quota-limit hits", 1),
+        ("Other responses", 1),
+    ):
+        assert re.search(
+            rf"<dt>{re.escape(label)}</dt>\s*<dd><strong>{count}</strong></dd>",
+            breakdown,
+        )
+    assert "A 202 counts as a successful request when the job is queued" in breakdown
+
+
+def _assert_activity_footnote(dashboard: str, today: Any) -> None:
+    assert "Earliest data:" in dashboard
+    assert f'<time datetime="{today.isoformat()}">{today:%b %d, %Y}</time>' in dashboard
+    assert "Excludes job polls and health checks." in dashboard
+
+
 def test_dashboard_activity_shows_counts_percentages_and_labels(
     app: Any, client: TestClient
 ) -> None:
@@ -1227,35 +1346,10 @@ def test_dashboard_activity_shows_counts_percentages_and_labels(
     _seed_analysis_day(app, org_id, today, completed=5, partial=1, failed=1)
     dashboard = client.get("/dashboard").text
     assert "No data yet" not in dashboard
-    assert "Recorded requests" in dashboard
-    assert "Successful responses (2xx)" in dashboard
-    assert "<strong>61.1%</strong> 11 of 18" in dashboard
-    assert "Service errors (5xx)" in dashboard
-    assert 'class="activity-error-count">2</strong>' in dashboard
-    assert "11.1%" in dashboard
-    assert "7 jobs finished" in dashboard
-    assert 'class="activity-outcomes__bar" aria-hidden="true"' in dashboard
-    for label, count in (("Completed", 5), ("Partial", 1), ("Failed", 1)):
-        assert re.search(rf"<dt>{label}</dt>\s*<dd>{count}</dd>", dashboard)
-    breakdown = dashboard.split('<details class="activity-details">', 1)[1].split(
-        "</details>", 1
-    )[0]
-    assert "<summary>Request breakdown</summary>" in breakdown
-    for label, count in (
-        ("Accepted submissions (202)", 3),
-        ("Invalid input", 2),
-        ("Rate-limit hits", 1),
-        ("Quota-limit hits", 1),
-        ("Other responses", 1),
-    ):
-        assert re.search(
-            rf"<dt>{re.escape(label)}</dt>\s*<dd><strong>{count}</strong></dd>",
-            breakdown,
-        )
-    assert "A 202 counts as a successful request when the job is queued" in breakdown
-    assert "Earliest data:" in dashboard
-    assert f'<time datetime="{today.isoformat()}">{today:%b %d, %Y}</time>' in dashboard
-    assert "Excludes job polls and health checks." in dashboard
+    _assert_activity_health(dashboard)
+    _assert_activity_outcomes(dashboard)
+    _assert_activity_breakdown(dashboard)
+    _assert_activity_footnote(dashboard, today)
 
 
 def test_dashboard_activity_aggregates_days_and_routes_in_the_window(
@@ -1347,6 +1441,141 @@ def test_dashboard_activity_omits_request_rates_without_requests_in_window(
         assert "1 job finished" in dashboard
     else:
         assert "No activity in the last 7 days" in dashboard
+
+
+def test_dashboard_activity_shows_deltas_against_the_previous_window(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    org_id = _org_id(app)
+    today = utcnow().date()
+    _seed_request_day(app, org_id, today - timedelta(days=11), success_2xx=20)
+    _seed_analysis_day(app, org_id, today - timedelta(days=11), completed=4)
+    _seed_request_day(app, org_id, today, success_2xx=30, service_error_5xx=2)
+    _seed_analysis_day(app, org_id, today, completed=8)
+    dashboard = client.get("/dashboard").text
+    assert "vs previous 7 days" in dashboard
+    assert "Requests <b>+60.0%</b>" in dashboard
+    assert "Jobs finished <b>+100.0%</b>" in dashboard
+    assert 'class="delta-chip delta-chip--bad"' in dashboard
+    assert "+6.2 pp" in dashboard
+
+
+def test_dashboard_activity_hides_deltas_without_a_baseline(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    org_id = _org_id(app)
+    _seed_request_day(app, org_id, utcnow().date(), success_2xx=5)
+    dashboard = client.get("/dashboard").text
+    assert "vs previous 7 days" not in dashboard
+    assert "delta-chip" not in dashboard
+
+
+def test_dashboard_activity_shows_funnel_and_in_flight(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    org_id = _org_id(app)
+    today = utcnow().date()
+    _seed_request_day(
+        app, org_id, today - timedelta(days=30), success_2xx=5, accepted_202=5
+    )
+    _seed_request_day(app, org_id, today, success_2xx=10, accepted_202=10)
+    _seed_analysis_day(app, org_id, today, completed=6, partial=1)
+    dashboard = client.get("/dashboard").text
+    assert "10 submissions accepted" in dashboard
+    assert "7 jobs finished" in dashboard
+    assert "8 in flight" in dashboard
+
+
+def test_dashboard_activity_callouts_flag_limits_and_service_errors(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    org_id = _org_id(app)
+    _seed_request_day(
+        app,
+        org_id,
+        utcnow().date(),
+        success_2xx=10,
+        service_error_5xx=3,
+        rate_limited=2,
+        quota_limited=1,
+    )
+    dashboard = client.get("/dashboard").text
+    assert "Service errors elevated (18.8% of requests)" in dashboard
+    assert "rejected by the per-minute limit" in dashboard
+    assert "Monthly quota hits rejected requests until reset." in dashboard
+
+
+def test_dashboard_activity_callouts_flag_doubled_error_rate(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    org_id = _org_id(app)
+    today = utcnow().date()
+    _seed_request_day(
+        app, org_id, today - timedelta(days=11), success_2xx=200, service_error_5xx=1
+    )
+    _seed_request_day(app, org_id, today, success_2xx=99, service_error_5xx=1)
+    dashboard = client.get("/dashboard").text
+    assert "Service errors elevated" in dashboard
+
+
+def test_dashboard_shows_quota_projection_and_definition(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    token = _csrf(client)
+    client.post("/dashboard/keys", data={"name": "Prod", "csrf_token": token})
+    org_id = _org_id(app)
+    today = utcnow().date()
+    with app.state.db.session_factory() as db:
+        key = db.scalars(select(ApiKey)).one()
+        for offset in range(3):
+            db.add(
+                UsageDaily(
+                    org_id=key.org_id,
+                    api_key_id=key.id,
+                    day=today - timedelta(days=offset),
+                    requests=100,
+                )
+            )
+        db.commit()
+    _seed_request_day(app, org_id, today, success_2xx=3)
+    dashboard = client.get("/dashboard").text
+    quota = limits_for("starter").request_quota
+    assert "Counts metered requests that passed authentication and limits." in dashboard
+    assert "On pace for" in dashboard
+    assert f"of {quota:,} requests" in dashboard
+    assert (
+        "Counts every authenticated outcome, including limited requests." in dashboard
+    )
+
+
+def test_usage_projection_stays_inside_the_quota_period() -> None:
+    assert (
+        _usage_projection(21, 1000, date(2026, 12, 8))
+        == "On pace for 81 of 1,000 requests · resets Jan 01 (UTC)"
+    )
+    assert (
+        _usage_projection(900, 1000, date(2026, 12, 8))
+        == "On pace for 3,488 of 1,000 requests"
+        " · limit around Dec 09 · resets Jan 01 (UTC)"
+    )
+    assert (
+        _usage_projection(1000, 1000, date(2026, 12, 8))
+        == "At the monthly limit — resets Jan 01 (UTC)"
+    )
+    assert _usage_projection(0, 1000, date(2026, 12, 8)) is None
+    assert _usage_projection(50, None, date(2026, 12, 8)) is None
 
 
 def test_activity_schema_collects_no_request_detail() -> None:

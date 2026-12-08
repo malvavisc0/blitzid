@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import calendar
+import math
 import uuid
 from collections.abc import Mapping
 from datetime import date, timedelta
@@ -13,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import audit, auth
+from app.activity import build_activity_summary
 from app.billing import (
     ACTIVE_SUBSCRIPTION_STATUSES,
     CHECKOUT_BLOCKING_STATUSES,
@@ -29,9 +32,7 @@ from app.keys import (
     key_status,
 )
 from app.models import (
-    AnalysisOutcomeDaily,
     ApiKey,
-    ApiRequestDaily,
     UsageDaily,
     UsageEndpointDaily,
     aware_utc,
@@ -65,129 +66,6 @@ _CHECKOUT_NOTICES = {
     "local-change": ("Plan changed locally. No payment was taken.", "ok"),
     "cancelled": ("Checkout was cancelled; no charge was made.", ""),
 }
-
-ACTIVITY_WINDOW_DAYS = 7
-
-_REQUEST_COUNTERS = (
-    "success_2xx",
-    "accepted_202",
-    "invalid_input",
-    "rate_limited",
-    "quota_limited",
-    "service_error_5xx",
-    "other",
-)
-
-
-def _share(count: int, total: int) -> float | None:
-    return round(count * 100 / total, 1) if total else None
-
-
-def _collection_start(db: Session, org_id: uuid.UUID) -> date | None:
-    """Earliest retained aggregate day for the organization."""
-    days: list[date] = []
-    for model in (ApiRequestDaily, AnalysisOutcomeDaily):
-        value = db.scalar(select(func.min(model.day)).where(model.org_id == org_id))
-        if value is not None:
-            days.append(value)
-    return min(days) if days else None
-
-
-def _request_totals(rows: list[ApiRequestDaily]) -> dict[str, int]:
-    return {name: sum(getattr(row, name) for row in rows) for name in _REQUEST_COUNTERS}
-
-
-def _analysis_totals(rows: list[AnalysisOutcomeDaily]) -> dict[str, int]:
-    names = ("completed", "partial", "failed")
-    return {name: sum(getattr(row, name) for row in rows) for name in names}
-
-
-def _row_total(row: ApiRequestDaily) -> int:
-    return (
-        row.success_2xx
-        + row.invalid_input
-        + row.rate_limited
-        + row.quota_limited
-        + row.service_error_5xx
-        + row.other
-    )
-
-
-def _daily_series(
-    rows: list[ApiRequestDaily],
-    window_start: date,
-    collection_start: date | None,
-) -> list[dict[str, Any]]:
-    """Per-day request totals; pre-collection days stay empty, not zero."""
-    totals: dict[date, int] = {}
-    for row in rows:
-        totals[row.day] = totals.get(row.day, 0) + _row_total(row)
-    series: list[dict[str, Any]] = []
-    for offset in range(ACTIVITY_WINDOW_DAYS):
-        day = window_start + timedelta(days=offset)
-        covered = collection_start is not None and day >= collection_start
-        series.append({"date": day, "count": totals.get(day, 0) if covered else None})
-    return series
-
-
-def _activity_summary(db: Session, org_id: uuid.UUID, today: date) -> dict[str, Any]:
-    """Aggregate the dashboard's API activity panel (last 7 UTC days).
-
-    Sums only stored daily aggregates, scoped to the organization:
-    days before its collection start are gaps (never backfilled zeros),
-    and an organization with no rows gets the "No data yet" state.
-    """
-    window_start = today - timedelta(days=ACTIVITY_WINDOW_DAYS - 1)
-    requests = list(
-        db.scalars(
-            select(ApiRequestDaily).where(
-                ApiRequestDaily.org_id == org_id,
-                ApiRequestDaily.day.between(window_start, today),
-            )
-        )
-    )
-    analyses = list(
-        db.scalars(
-            select(AnalysisOutcomeDaily).where(
-                AnalysisOutcomeDaily.org_id == org_id,
-                AnalysisOutcomeDaily.day.between(window_start, today),
-            )
-        )
-    )
-    collection_start = _collection_start(db, org_id)
-    counts = _request_totals(requests)
-    requests_total = sum(
-        counts[name] for name in _REQUEST_COUNTERS if name != "accepted_202"
-    )
-    job_counts = _analysis_totals(analyses)
-    request_rows = [
-        {"label": label, "count": counts[name]}
-        for name, label in (
-            ("accepted_202", "Accepted submissions (202)"),
-            ("invalid_input", "Invalid input"),
-            ("rate_limited", "Rate-limit hits"),
-            ("quota_limited", "Quota-limit hits"),
-            ("other", "Other responses"),
-        )
-        if name != "other" or counts[name]
-    ]
-    daily = _daily_series(requests, window_start, collection_start)
-    return {
-        "collection_start": collection_start,
-        "requests_total": requests_total,
-        "success_count": counts["success_2xx"],
-        "success_share": _share(counts["success_2xx"], requests_total),
-        "error_count": counts["service_error_5xx"],
-        "error_share": _share(counts["service_error_5xx"], requests_total),
-        "request_rows": request_rows,
-        "analyses_total": sum(job_counts.values()),
-        "analysis_rows": [
-            {"label": name.capitalize(), "count": count, "outcome": name}
-            for name, count in job_counts.items()
-        ],
-        "daily": daily,
-        "peak": max((day["count"] or 0) for day in daily),
-    }
 
 
 def _dashboard_flags(
@@ -266,6 +144,23 @@ def _endpoint_usage(
     ]
 
 
+def _usage_projection(used: int, quota: int | None, today: date) -> str | None:
+    """One-line month-to-date pace projection for the quota panel."""
+    if not quota or used <= 0:
+        return None
+    pace = used / today.day
+    projected = round(pace * calendar.monthrange(today.year, today.month)[1])
+    reset = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+    if used >= quota:
+        return f"At the monthly limit — resets {reset:%b %d} (UTC)"
+    hit = today + timedelta(days=math.ceil((quota - used) / pace))
+    limit = f" · limit around {hit:%b %d}" if hit < reset else ""
+    return (
+        f"On pace for {projected:,} of {quota:,} requests{limit}"
+        f" · resets {reset:%b %d} (UTC)"
+    )
+
+
 def _dashboard_context(
     request: Request, db: Session, ctx: auth.SessionContext, **extra: Any
 ) -> dict[str, Any]:
@@ -284,7 +179,7 @@ def _dashboard_context(
     cancel_at = aware_utc(org.cancel_at)
     usage_series = _usage_series(db, org.id, now.date())
     endpoint_usage = _endpoint_usage(db, org.id, now.date())
-    activity = _activity_summary(db, org.id, now.date())
+    activity = build_activity_summary(db, org.id, now.date())
     used = sum(usage_series)
     quota = limits.request_quota if limits else 0
     percent = min(100, round(used * 100 / quota)) if quota else 0
@@ -320,6 +215,7 @@ def _dashboard_context(
         "used": used,
         "quota": quota,
         "percent": percent,
+        "usage_projection": _usage_projection(used, quota or None, now.date()),
         "usage_series": usage_series,
         "endpoint_usage": endpoint_usage,
         "activity": activity,

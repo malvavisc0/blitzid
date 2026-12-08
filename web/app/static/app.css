@@ -1761,6 +1761,8 @@ a:hover {
 
 .app-table--keys tbody td:first-child {
   font-weight: 650;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 .app-table tr:last-child td {
@@ -2121,6 +2123,7 @@ a:hover {
 
 .activity-layout {
   display: grid;
+  align-items: start;
   gap: var(--sp-3);
 }
 
@@ -2287,7 +2290,7 @@ a:hover {
   color: var(--danger);
 }
 
-.activity-health + .activity-outcomes {
+.activity-trend + .activity-health {
   margin-top: var(--sp-2);
   padding-top: var(--sp-2);
   border-top: 1px solid var(--border);
@@ -2356,6 +2359,54 @@ a:hover {
   margin: 0;
   color: var(--ink);
   font-weight: 650;
+}
+
+.delta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-2);
+}
+
+.delta-chip {
+  padding: 2px var(--sp-1);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+
+.delta-chip b {
+  color: var(--accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.delta-chip--bad b {
+  color: var(--danger);
+}
+
+.activity-days--outcomes {
+  margin-top: var(--sp-2);
+}
+
+.activity-day__bar--stacked,
+.activity-day--today .activity-day__bar--stacked {
+  display: flex;
+  flex-direction: column-reverse;
+  overflow: hidden;
+  background: none;
+}
+
+.activity-day__bar--stacked .activity-day__seg {
+  flex-basis: 0;
+  width: 100%;
+  background: var(--outcome-color);
+}
+
+.activity-day--zero .activity-day__bar--stacked {
+  background: var(--border-control);
 }
 
 .activity-details {

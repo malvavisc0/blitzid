@@ -36,7 +36,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index(
-        "ix_usage_endpoint_daily_org_day", table_name="usage_endpoint_daily"
-    )
+    op.drop_index("ix_usage_endpoint_daily_org_day", table_name="usage_endpoint_daily")
     op.drop_table("usage_endpoint_daily")

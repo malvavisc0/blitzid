@@ -37,6 +37,12 @@ All notable changes to this project will be documented in this file.
   "No data yet"/gaps, never backfilled zeros. Metrics failures never
   fail API requests. Quota accounting is unchanged and separate. Backed
   by the new `api_request_daily` and `analysis_outcome_daily` tables.
+- The API activity panel compares against the previous 7 days (delta
+  chips), charts job outcomes per day behind the submissions-to-results
+  funnel, and flags bounded callouts (elevated service errors,
+  rate-limit and quota-limit hits). The quota panel projects the
+  month-to-date pace toward the limit, and both panels state exactly
+  what they count so metered attempts and outcome totals reconcile.
 
 ### Changed
 

@@ -221,6 +221,11 @@ class PostgresActivitySink:
         category: RequestCategory,
         accepted_202: bool,
     ) -> None:
+        """Count one authenticated request outcome for one UTC day.
+
+        A 202 success also increments the accepted-submissions subset.
+        Failures are logged and the event dropped — never retried.
+        """
         increments = [int(name == category) for name in _REQUEST_COUNTERS]
         if accepted_202:
             increments[_REQUEST_COUNTERS.index("accepted_202")] += 1
@@ -234,6 +239,10 @@ class PostgresActivitySink:
         route_template: str,
         outcome: AnalysisOutcome,
     ) -> None:
+        """Count one terminal job outcome for one UTC day.
+
+        Failures are logged and the event dropped — never retried.
+        """
         increments = [int(name == outcome) for name in _ANALYSIS_COUNTERS]
         self._upsert(_INSERT_ANALYSIS, (org_id, day, route_template[:120]), increments)
         self._maybe_purge()
@@ -256,6 +265,7 @@ class PostgresActivitySink:
         return deleted
 
     def close(self) -> None:
+        """Close the connection pool."""
         self._pool.close()
 
     def _upsert(

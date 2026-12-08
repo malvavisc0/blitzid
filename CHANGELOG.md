@@ -43,6 +43,15 @@ All notable changes to this project will be documented in this file.
   rate-limit and quota-limit hits). The quota panel projects the
   month-to-date pace toward the limit, and both panels state exactly
   what they count so metered attempts and outcome totals reconcile.
+- Dashboard Account section with self-service privacy controls:
+  "Export data" downloads everything the account stores as JSON (user,
+  sign-in identities, organizations, API key names and prefixes — never
+  secrets — usage counts, and audit events), and "Delete account" removes
+  the account, its sole-member organizations, keys, and history after a
+  confirmation step. Deletion is blocked while a plan is active (unless
+  it is already scheduled to end) or while the user is the only owner of
+  a shared organization; shared organizations survive. The privacy
+  notice's rights section (§11) now points at these controls.
 
 ### Changed
 
@@ -56,6 +65,25 @@ All notable changes to this project will be documented in this file.
   states (empty/limit/suspended) render where the create form would be,
   site footer on app pages, and keys stay visible with a "Suspended"
   status while a plan lapses.
+- The privacy, terms, and legal placeholder pages list
+  `legal@blitzid.io` as the contact address, and the sign-in consent
+  line says "Privacy Notice" to match the document title.
+- The privacy notice and terms of service are published at `/privacy`
+  and `/terms` (production now serves them instead of a placeholder).
+  Every open "Draft note" is resolved into firm text: the hosted model
+  provider (Requesty) and a reference to its terms, the BIPA § 15(a)
+  biometric retention and destruction schedule (templates are never
+  stored; request copies are deleted within 15 minutes), daily database
+  backups deleted after 7 days, a DPA/SCCs available on request,
+  concrete retention periods (support email 24 months, operational logs
+  14 days), a full mutual indemnity clause, Wyoming venue (Sheridan
+  County and the District of Wyoming), and 30-day advance notice for
+  price and Terms changes. Both pages carry canonical URLs and are
+  indexable.
+- Legal pages use the shared container width and type scale like the
+  rest of the site instead of a narrow 720px column.
+- The GitHub link is out of the top navigation (the footers keep it,
+  with the GitHub icon), and the footer Changelog link is removed.
 
 ### Fixed
 
@@ -85,6 +113,47 @@ All notable changes to this project will be documented in this file.
   Redis restart, so a cache flush can no longer silently reset quotas.
 - Key creation and rotation serialize on an organization row lock, so
   concurrent requests cannot exceed the plan's active-key limit.
+- The key-created page heading stacks its kicker and title instead of
+  splitting them to opposite edges of the heading row.
+- Legal pages keep alert tone in body copy, style section subheads from
+  the type scale, and render bold labels in ink instead of muted gray.
+- Uncaught server errors render the branded error page with retry copy
+  instead of a plain-text response.
+- Endpoint usage bars tolerate all-zero counts instead of raising a
+  division-by-zero error while rendering the dashboard.
+- Revoking an API key asks for confirmation first and lands on a clear
+  "API key revoked" notice; key-row action buttons get 44px touch
+  targets on touch screens.
+- Landing demo tab controls appear only when JavaScript runs, so
+  no-JavaScript visitors no longer see tabs that do nothing.
+- Compose fails fast with a clear message when `POSTGRES_PASSWORD` is
+  unset (previously an empty password let Postgres crash-loop), the
+  web image build-arg precedence now matches the image-tag precedence,
+  and the Coolify file no longer overrides the image-baked
+  `BLITZID_WEB_VERSION`/`BLITZID_BUILD_REVISION` with empty runtime
+  defaults (production `/healthz` and `/api/health` now report the
+  release version and revision again).
+- Docker image builds use BuildKit cache mounts for UV wheels and
+  model weights, so code edits no longer re-download every weight set,
+  and the API image precompiles bytecode for faster cold starts; the
+  web schema stage stops installing dev tools.
+- Rotating a revoked or expired API key through a direct request created
+  a new live key and re-armed the old key's expiry; rotation now requires
+  an active key, matching the dashboard.
+- Deleting an account deleted API keys the user had created in shared
+  organizations (the creator foreign key cascades on user deletion);
+  those keys now transfer to a remaining member and keep working.
+- SQLite connections now enforce foreign keys (`PRAGMA
+  foreign_keys=ON`), so tests and local SQLite runs apply the same
+  cascades and reference checks as production Postgres — the drift had
+  hidden the cascading key deletion above.
+- Account deletion was refused while a plan was already scheduled to
+  end, pointing at a Cancel button the dashboard hides in that state;
+  deletion now proceeds there because no renewal remains.
+- Stripe cancellation and plan changes no longer fail for customers
+  with a closed leftover subscription (for example an abandoned
+  checkout's `incomplete_expired` entry): only open subscriptions count
+  toward the one-subscription check.
 
 ## [0.5.0] - 2026-11-24
 

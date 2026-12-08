@@ -1,0 +1,688 @@
+{% extends "base.html" %}
+
+{% block title %}Privacy Notice (Draft) | BlitzID{% endblock %}
+{% block description %}Draft privacy notice for the BlitzID hosted service, operated by Teneq Consulting LLC.{% endblock %}
+
+{% block body_class %}legal-page{% endblock %}
+
+{% block body %}
+
+    <main id="main">
+      <section class="section legal-page__body">
+        <div class="container legal-copy">
+          <p class="app-alert app-alert--warning">
+            <strong>Draft for operator and legal review. Not published. Not in
+            effect.</strong>
+            Items marked “Draft note” are open points that must be resolved
+            before this notice is published.
+          </p>
+
+          <h1>Privacy Notice</h1>
+          <p class="legal-copy__meta">
+            Draft dated 7 December 2026. Operated by Teneq Consulting LLC.
+          </p>
+
+          <p class="lead">
+            This notice explains what personal data Teneq Consulting LLC
+            (“Teneq”, “we”, “us”) handles when you use the BlitzID hosted
+            service, and what happens to the documents and images submitted
+            through the BlitzID API.
+          </p>
+
+          <h2>1. Who we are and how to reach us</h2>
+          <p>
+            BlitzID is a document-reading and verification service: a web
+            dashboard at blitzid.io and an API (api.blitzid.io) that extracts
+            data from identity documents and, when enabled, compares faces,
+            checks liveness, and estimates face attributes. The hosted service
+            is operated by Teneq Consulting LLC, a Wyoming limited liability
+            company.
+          </p>
+          <p><strong>Mailing address</strong></p>
+          <p>
+            Teneq Consulting LLC<br />
+            30 N Gould St Ste N<br />
+            Sheridan, WY 82801<br />
+            United States
+          </p>
+          <p>
+            Contact for privacy requests and questions:
+            <a href="mailto:hello@blitzid.io">hello@blitzid.io</a>. This mailbox
+            is monitored and is our permanent contact for privacy requests.
+          </p>
+
+          <h2>2. Scope of this notice</h2>
+          <p>
+            This notice covers the hosted BlitzID service and this website. It
+            does not cover:
+          </p>
+          <ul>
+            <li>
+              <strong>Self-hosted deployments.</strong> BlitzID is also
+              distributed as open-source software. When you or your company run
+              BlitzID on your own infrastructure, that operator — not Teneq —
+              decides what is collected and how it is used. Teneq does not
+              receive the documents you process in a self-hosted deployment.
+            </li>
+            <li>
+              <strong>Other companies’ services</strong>, including Google,
+              GitHub, Stripe, and any model provider described below, each of
+              which has its own privacy terms.
+            </li>
+          </ul>
+
+          <h2>3. Our roles: when Teneq decides, and when we process on instructions</h2>
+          <p>
+            The distinction matters for who is responsible to you:
+          </p>
+          <ul>
+            <li>
+              <strong>Teneq determines why and how</strong> personal data is
+              processed for running the service itself: account and sign-in
+              data, billing, support, security logging, and quota enforcement.
+              For those activities we are the “business” (under U.S. state
+              privacy laws) or “controller” (where GDPR terminology applies).
+              This notice’s sections 4, 8, 9, and 10 describe that processing.
+            </li>
+            <li>
+              <strong>Our customers determine why documents are processed.</strong>
+              When a customer submits a document or face image to the API, that
+              customer decides the purpose (for example, verifying a customer
+              identity at onboarding). Teneq processes that data on the
+              customer’s instructions to provide the service. For document and
+              job data we act as a “service provider” / “processor”. Sections 5
+              and 6 describe that processing; section 11 explains when to
+              contact the customer instead of us.
+            </li>
+          </ul>
+          <p>
+            If you are the person whose document was submitted (for example,
+            you uploaded your passport to one of our customers), the customer
+            who submitted it is the one who decided why. Contact them first.
+            We assist our customers in responding to requests about the data we
+            process on their behalf.
+          </p>
+
+          <h2>4. Data Teneq collects for accounts, billing, and support</h2>
+
+          <h3>4.1 Account and sign-in</h3>
+          <p>
+            <strong>What:</strong> Sign-in is through Google or GitHub
+            (“Sign in with Google” / “Sign in with GitHub”). We receive your
+            email address, name, profile picture (avatar), and the provider’s
+            account identifier. We do not receive or store a password. On first
+            sign-in we create a user record, a linked identity record, and a
+            personal organization with you as owner. Accounts with different
+            providers are linked only when the verified email matches.
+          </p>
+          <p>
+            <strong>Purpose:</strong> authenticate you, create and secure your
+            account, provide the dashboard.
+          </p>
+          <p>
+            <strong>Legal basis (where required):</strong> performance of a
+            contract with you; legitimate interests in operating and securing
+            the service.
+          </p>
+          <p>
+            <strong>Recipients:</strong> Google LLC and GitHub, Inc. as
+            identity providers (they process your sign-in under their own
+            terms); our hosting provider (infrastructure).
+          </p>
+          <p>
+            <strong>Locations:</strong> United States (planned hosting); the
+            identity providers process under their own global practices.
+          </p>
+          <p>
+            <strong>Retention:</strong> kept while your account exists. You can
+            ask us to delete your account data at any time (section 11).
+            <em>Draft note: account deletion is currently handled manually; no
+            self-service deletion or export exists yet.</em>
+          </p>
+
+          <h3>4.2 API keys</h3>
+          <p>
+            <strong>What:</strong> each key has a name and a secret that is
+            shown to you once at creation and then stored only in a protected
+            one-way form — we cannot read the secret back from it — along with
+            created, last-used, revoked, and expiry dates.
+          </p>
+          <p>
+            <strong>Purpose:</strong> authenticate API requests, enforce
+            quotas, security.
+          </p>
+          <p>
+            <strong>Retention:</strong> until you revoke the key or close the
+            account; revoked keys are kept as a security record.
+          </p>
+
+          <h3>4.3 Usage records (quota enforcement)</h3>
+          <p>
+            <strong>What:</strong> daily counts of API requests per
+            organization, per API key, and per endpoint — counts only. We do
+            not record IP addresses or browser information against your usage
+            records, and we do not store the content of API requests there.
+          </p>
+          <p>
+            <strong>Purpose:</strong> enforce monthly quotas and per-minute
+            rate limits, show usage in the dashboard, billing.
+          </p>
+          <p>
+            <strong>Retention:</strong> <em>Draft note: usage aggregates are
+            currently kept indefinitely; set and publish a retention period
+            (for example, the current year plus one) before publication.</em>
+          </p>
+
+          <h3>4.4 Billing</h3>
+          <p>
+            <strong>What:</strong> payments run through Stripe. At checkout
+            Stripe collects your email, name, billing address, optional company
+            name, and tax identification number where supported; payment
+            method details are held by Stripe. We receive and store a Stripe
+            customer number, your plan, subscription status, current billing
+            period end, any scheduled cancellation, and a grace date after
+            failed payments. Invoices are issued by Stripe and available in the
+            Stripe customer portal.
+          </p>
+          <p>
+            <strong>Purpose:</strong> take payment, issue invoices, meet tax
+            and accounting obligations, prevent fraud.
+          </p>
+          <p>
+            <strong>Legal basis (where required):</strong> performance of a
+            contract; legal obligation (tax and accounting records).
+          </p>
+          <p>
+            <strong>Recipients:</strong> Stripe (see
+            <a href="https://stripe.com/legal/dpa" rel="noreferrer">Stripe’s
+            Data Processing Agreement</a> and
+            <a href="https://stripe.com/legal/service-providers" rel="noreferrer">sub-processor
+            list</a>); tax authorities as required.
+          </p>
+          <p>
+            <strong>Locations:</strong> United States (Stripe, LLC); Stripe
+            operates under the EU-U.S. Data Privacy Framework and Standard
+            Contractual Clauses where those apply.
+          </p>
+          <p>
+            <strong>Retention:</strong> billing records are retained as long as
+            needed for payment, tax, and accounting purposes. Stripe retains
+            data under its own terms even after an account is closed.
+          </p>
+
+          <h3>4.5 Support</h3>
+          <p>
+            <strong>What:</strong> emails you send to
+            <a href="mailto:hello@blitzid.io">hello@blitzid.io</a>,
+            including whatever you choose to include in the message.
+          </p>
+          <p>
+            <strong>Purpose:</strong> answer your request, provide support.
+          </p>
+          <p>
+            <strong>Retention:</strong> <em>Draft note: support email retention
+            has not been set; define and publish a retention period before
+            publication.</em>
+          </p>
+
+          <h3>4.6 Cookies</h3>
+          <p>
+            <strong>What:</strong> the site sets exactly one cookie: a sign-in
+            session cookie that keeps you signed in for up to seven days. It is
+            marked so that scripts cannot read it and, in the live service, it
+            is sent only over encrypted connections. There are no analytics,
+            advertising, or tracking cookies, and no third-party scripts on the
+            site.
+          </p>
+          <p>
+            <strong>Purpose:</strong> keep you signed in and protect your
+            session against abuse.
+          </p>
+
+          <h3>4.7 Security and audit logs</h3>
+          <p>
+            <strong>What:</strong> our servers record routine operational logs
+            that can include IP addresses, pages requested, and error details.
+            An internal audit log records API key lifecycle events (created,
+            rotated, revoked) with the acting user and organization. If a
+            document fails to parse, an error log can include small fragments
+            of data from that document; we do not log extracted document data
+            during normal operation.
+          </p>
+          <p>
+            <strong>Purpose:</strong> security, abuse prevention, diagnostics.
+          </p>
+          <p>
+            <strong>Retention:</strong> operational logs are kept on a short
+            rolling basis and overwritten automatically.
+            <em>Draft note: exact log retention at the hosting layer must be
+            confirmed for production before publication.</em>
+          </p>
+
+          <h3>4.8 Usage analytics</h3>
+          <p>
+            We do not run third-party web analytics, session replay, or
+            advertising trackers. Usage measurement is limited to the
+            request counting described in section 4.3 and dashboard
+            activity aggregates: organization id, day, route template,
+            and bounded outcome counts (response outcomes, limit hits,
+            and terminal job outcomes), kept for 90 days. We never
+            collect request bodies, document text, images, IP addresses,
+            raw URLs, tokens, job ids, or error text for analytics.
+          </p>
+
+          <h2>5. Document and image data processed through the hosted API</h2>
+          <p>
+            When our customers submit material to the API, Teneq processes it
+            on their instructions. What the service handles:
+          </p>
+
+          <h3>5.1 Uploaded documents and temporary files</h3>
+          <p>
+            <strong>What:</strong> images of identity documents (JPEG, PNG,
+            WebP, BMP, TIFF) and PDFs (up to 10 pages), limited to 20 MB per
+            upload. Uploads can contain names, document numbers, dates of
+            birth, nationalities, addresses, portrait photos, machine readable
+            zone (MRZ) data, and driver’s license barcode data.
+          </p>
+          <p>
+            <strong>How it is held:</strong> uploads are processed in memory
+            and are not written to any document store. The upload is deleted
+            as soon as processing finishes and, in any case, automatically
+            after a short period — currently up to 15 minutes. While a request
+            is being handled, a short-lived temporary copy of the upload can
+            briefly exist on the server; it is deleted the moment the request
+            ends. Temporary copies are never kept or backed up.
+          </p>
+          <p>
+            <strong>Purpose:</strong> provide the extraction and verification
+            functions the customer requested.
+          </p>
+          <p>
+            <strong>Retention:</strong> deleted on completion and, at the
+            latest, after about 15 minutes.
+            <em>Draft note: verify the production retention setting before
+            publication.</em>
+          </p>
+
+          <h3>5.2 Job data</h3>
+          <p>
+            Each submission creates a short-lived job record: the upload, the
+            list of checks requested, and a status. It exists only in memory,
+            follows the same 15-minute expiry, and is removed when processing
+            finishes or the job is abandoned. We keep no document archive.
+          </p>
+
+          <h3>5.3 Results</h3>
+          <p>
+            <strong>What:</strong> the result of an analysis can include the
+            recognized text of the document with positions and confidence,
+            parsed machine readable zone fields (including name, document
+            number, date of birth, sex, nationality, expiry), driver’s license
+            barcode fields (including name, date of birth, issue and expiry
+            dates, license number, height), structured fields, and — for face
+            analyses — cropped face images.
+          </p>
+          <p>
+            <strong>Retention:</strong> results are held in memory for up to
+            about 15 minutes and are deleted as soon as the customer’s
+            application retrieves them, or when the 15-minute window ends if
+            they are never retrieved. There is no result archive, and results
+            cannot be deleted earlier because they delete themselves on
+            retrieval or expiry.
+          </p>
+
+          <h3>5.4 Face matching (verification)</h3>
+          <p>
+            <strong>What:</strong> when a customer requests a face comparison,
+            the service computes a mathematical face template from each
+            submitted face image in memory, compares the two, and returns a
+            similarity score and the cropped face images.
+          </p>
+          <p>
+            <strong>Storage:</strong> templates are computed for the comparison
+            only and are not stored; scores and crops appear only in the
+            response and, for job-based analyses, in the time-limited result
+            described above. We operate no face database.
+          </p>
+          <p>
+            <strong>Biometric data:</strong> face geometry used to identify or
+            verify a person is biometric data under several U.S. state laws.
+            See section 7.
+          </p>
+
+          <h3>5.5 Liveness checks and anti-spoofing</h3>
+          <p>
+            Liveness is a challenge-response: the person is asked to perform
+            actions (turn head, smile, move closer) and three short frame
+            sequences are analyzed in memory against the challenge. Challenges
+            are single-use and expire after about two minutes; frames are not
+            stored. Anti-spoofing produces a liveness score per face
+            (presentation attack likelihood); it is advisory and returns only
+            scores. These features process face images and therefore biometric
+            data.
+          </p>
+
+          <h3>5.6 Face attribute inference (optional)</h3>
+          <p>
+            <strong>What:</strong> when a customer explicitly requests the
+            “attributes” analysis, the service estimates an age band, a gender
+            label, and a coarse race/ethnicity label from a face image, each
+            with a confidence score. This runs only when requested — never
+            implicitly.
+          </p>
+          <p>
+            <strong>Important limits:</strong> these are model opinions over
+            coarse categories. They are inaccurate for many people, encode
+            dataset bias, and must never be used to decide anything about a
+            person. Inferred racial or ethnic origin is sensitive personal
+            information under U.S. state privacy laws and special category data
+            under GDPR where that applies. Several state AI laws (including
+            Illinois employment rules effective 1 January 2026 and Colorado’s
+            automated decision-making law effective 1 January 2027) restrict
+            using such outputs in consequential decisions. In the EU, AI
+            systems that categorize people from biometric data to infer race
+            are a prohibited practice under the EU AI Act, and we do not offer
+            this feature into the EU.
+          </p>
+          <p>
+            <strong>Retention:</strong> attribute outputs live only in the
+            response or the time-limited result (section 5.3). We keep none of
+            this data ourselves.
+          </p>
+          <p>
+            <strong>Customer obligations:</strong> our terms require customers
+            to keep attribute outputs out of eligibility, credit, insurance,
+            employment, housing, risk, and identity decisions.
+          </p>
+
+          <h3>5.7 Structured extraction and consistency checks (text sent to a model)</h3>
+          <p>
+            <strong>What leaves the service:</strong> the “structured” and
+            “consistency” analyses send the recognized text of the document
+            (names, dates of birth, document numbers, and other printed fields)
+            to a language model so a structured record can be reconstructed and
+            compared against the machine readable zone and barcode. Images and
+            face data are not sent — text only. All other analyses (text
+            recognition, machine readable zone, barcode, face) run inside our
+            service and send nothing to a model.
+          </p>
+          <p>
+            <strong>Where it goes:</strong> the model used by the hosted
+            service is chosen and configured by Teneq. The text travels to the
+            model and, where the model is run by a provider, to that provider.
+            <em>Draft note — publication blocker: the production model
+            provider, and its terms for retention, model-training use, and
+            international transfers, are not yet confirmed. Until they are
+            verified against the production account, this notice cannot state
+            where that text is processed or for how long it is kept. Requesty
+            (a possible routing provider referenced in our development
+            configuration) publishes that on self-serve plans it keeps prompts
+            and outputs for up to 30 days in the EU unless logging is disabled
+            or zero data retention is enabled, that it does not train on paid
+            customers’ content, and that the model providers behind it apply
+            their own retention and training terms (for example, 30-day
+            retention and no training at some providers). Those are Requesty’s
+            published terms, not verified facts about our production
+            configuration.</em>
+          </p>
+          <p>
+            <strong>Optional tracing:</strong> if diagnostic tracing of model
+            calls is enabled in a deployment, trace records can include the
+            same recognized text and go to a tracing provider. In the hosted
+            service this must be verified and, if enabled, disclosed here
+            before publication. <em>Draft note — publication blocker: confirm
+            whether tracing is enabled in production.</em>
+          </p>
+
+          <h2>6. Logs and backups, checked separately from live storage</h2>
+          <ul>
+            <li>
+              <strong>Live storage of document data:</strong> none beyond the
+              in-memory processing described above (deleted on completion and,
+              at the latest, after about 15 minutes).
+            </li>
+            <li>
+              <strong>Logs:</strong> operational logs (section 4.7) are
+              separate from processing and can survive past the 15-minute
+              window until they are overwritten on a rolling basis. Error logs
+              can carry small fragments of document data.
+            </li>
+            <li>
+              <strong>Backups:</strong> the in-memory processing holds no disk
+              state and is not backed up. The account database (users,
+              organizations, protected key records, usage counts, audit events)
+              sits on persistent storage. <em>Draft note — publication
+              blocker: whether and how that database is backed up, where
+              backups are stored, and how long they are kept must be
+              documented before publication; backups can preserve account data
+              past deletion.</em>
+            </li>
+            <li>
+              <strong>Model provider records:</strong> see section 5.7 — a
+              model provider may keep the text it receives under its own terms.
+            </li>
+          </ul>
+
+          <h2>7. Biometric data: notices and consents</h2>
+          <p>
+            Face matching, liveness, anti-spoofing, and attribute inference
+            process face geometry and facial images. Several U.S. state laws
+            require notice, consent, and a retention schedule before biometric
+            identifiers are captured, including:
+          </p>
+          <ul>
+            <li>
+              <strong>Illinois (Biometric Information Privacy Act, 740 ILCS
+              14):</strong> before collection, written notice of the fact,
+              purpose, and retention term, plus a written release (electronic
+              signature permitted since August 2024); a publicly available
+              written retention and destruction policy; no sale or profit from
+              biometric identifiers; statutory damages and a private right of
+              action.
+            </li>
+            <li>
+              <strong>Texas (Capture or Use of Biometric Identifier Act, Tex.
+              Bus. &amp; Com. Code ch. 503):</strong> informed consent before
+              capture for a commercial purpose; destruction within a reasonable
+              time after the purpose expires; enforcement by the Texas Attorney
+              General.
+            </li>
+            <li>
+              <strong>Washington (RCW 19.375):</strong> notice and consent (or
+              an equivalent mechanism) before enrolling a biometric identifier
+              in a database for a commercial purpose; enforced through the
+              Consumer Protection Act.
+            </li>
+          </ul>
+          <p>
+            <strong>How BlitzID is designed:</strong> face templates are not
+            stored, so BlitzID does not operate a biometric database; face
+            images live only for the duration described in section 5; we do not
+            sell or profit from biometric identifiers.
+          </p>
+          <p>
+            <strong>Who must obtain consent:</strong> the customer who submits
+            a face image must have the authority to process it and, where these
+            laws apply, must first inform the individual and obtain any
+            required written release or consent. Our terms require this.
+            Teneq’s own compliance position under these statutes (including
+            whether Teneq is a covered “private entity” for processing on a
+            customer’s behalf) requires legal review.
+            <em>Draft note — publication blocker: a standalone biometric
+            retention and destruction schedule (required by BIPA § 15(a)) must
+            be drafted and published; a customer-facing biometric notice and
+            consent template should be provided as well.</em>
+          </p>
+
+          <h2>8. Where we process data</h2>
+          <p>
+            U.S. hosting is planned for the hosted service.
+            <strong>We do not represent that all processing stays in the United
+            States.</strong> Depending on configuration and vendors:
+          </p>
+          <ul>
+            <li>sign-in data is processed by Google and GitHub (United States);</li>
+            <li>payments are processed by Stripe (United States);</li>
+            <li>
+              recognized text from structured extraction and consistency
+              checks is sent to the model and its provider (locations per that
+              provider; section 5.7); and
+            </li>
+            <li>optional diagnostic tracing may send text to a tracing provider.</li>
+          </ul>
+          <p>
+            <em>Draft note — publication blocker: confirm the production
+            hosting provider and region, the model provider and its processing
+            locations, and the tracing configuration before publishing any
+            statement about processing locations.</em>
+          </p>
+
+          <h2>9. International data transfers (where GDPR or UK GDPR applies)</h2>
+          <p>
+            The hosted service is offered to businesses in the United States.
+            However, documents of people in the EEA, UK, or Switzerland can
+            still be submitted to the API by our customers, and GDPR or UK GDPR
+            can apply to that processing. Where it does:
+          </p>
+          <ul>
+            <li>
+              Teneq acts as a processor on the customer’s instructions for
+              document data, under a data processing agreement (Art. 28 GDPR);
+            </li>
+            <li>
+              transfers of EEA/UK personal data to the United States require a
+              valid transfer mechanism (Standard Contractual Clauses, the
+              EU-U.S. Data Privacy Framework where applicable, or UK addendum);
+            </li>
+            <li>
+              any special category data (biometric data used for unique
+              identification; racial or ethnic origin inferred by attribute
+              analysis) requires an Art. 9 condition — normally the explicit
+              consent of the individual, obtained by the customer.
+            </li>
+          </ul>
+          <p>
+            <em>Draft note — publication blocker: Teneq’s DPA (with SCCs) and a
+            subprocessor list do not yet exist. They must be prepared before we
+            onboard customers who are subject to GDPR/UK GDPR or who submit
+            EEA/UK data. A Privacy Notice does not substitute for a DPA,
+            transfer mechanism, or records of processing.</em>
+          </p>
+
+          <h2>10. Legal bases (where GDPR terminology applies)</h2>
+          <ul>
+            <li>
+              <strong>Contract</strong> (Art. 6(1)(b)): account creation,
+              service delivery, billing.
+            </li>
+            <li>
+              <strong>Legitimate interests</strong> (Art. 6(1)(f)): securing
+              the service, abuse prevention, fraud prevention, improving
+              reliability (with counts and logs only).
+            </li>
+            <li>
+              <strong>Legal obligation</strong> (Art. 6(1)(c)): tax and
+              accounting records.
+            </li>
+            <li>
+              <strong>Processor</strong> (Art. 28): document and job data — the
+              customer’s legal basis governs; we act only on instructions.
+            </li>
+            <li>
+              <strong>Art. 9</strong> where special category data is involved
+              (biometric identification, inferred racial origin): the customer
+              must establish an Art. 9 condition, normally explicit consent.
+            </li>
+          </ul>
+
+          <h2>11. Your privacy rights and how to exercise them</h2>
+          <p>
+            Depending on where you live, U.S. state privacy laws (for example
+            California, Colorado, Connecticut, Virginia, Utah, Texas) may give
+            you rights to know/access, delete, and correct personal
+            information, to opt out of sale or sharing, and to limit the use of
+            sensitive personal information. We do not sell personal information
+            and we do not share it for cross-context behavioral advertising.
+          </p>
+          <p>
+            <strong>How to exercise rights with Teneq:</strong> email
+            <a href="mailto:hello@blitzid.io">hello@blitzid.io</a> with
+            “Privacy request” in the subject, or write to the mailing address
+            in section 1. We will verify the request and respond within the
+            period required by applicable law.
+            <em>Draft note: requests are currently handled manually; confirm
+            operational capacity and identity-verification steps before
+            publication.</em>
+          </p>
+          <p>
+            <strong>If your document was submitted by one of our
+            customers:</strong> contact that customer (the business that asked
+            you for your ID, or that holds your document). They determined the
+            purpose and can answer on their own authority. If you cannot reach
+            them, write to us and we will route the request to the customer
+            and assist as required by law.
+          </p>
+          <p>
+            <strong>Biometric rights:</strong> Illinois residents may have
+            rights under BIPA, including a private right of action; Texas and
+            Washington residents are protected under their biometric statutes
+            (Texas enforced by the Attorney General). If you believe your face
+            data was processed without required notice or consent, contact us
+            and the customer involved.
+          </p>
+          <p>
+            <strong>EEA/UK residents:</strong> where GDPR/UK GDPR applies you
+            also have rights of access, erasure, restriction, objection,
+            portability, and complaint to a supervisory authority. Write to
+            <a href="mailto:hello@blitzid.io">hello@blitzid.io</a>.
+            <em>Draft note: no data protection officer or EU representative is
+            appointed; assess whether Art. 27 representation is required.</em>
+          </p>
+
+          <h2>12. Contact</h2>
+          <p>
+            Privacy requests and questions:
+            <a href="mailto:hello@blitzid.io">hello@blitzid.io</a> (monitored).
+          </p>
+          <p><strong>Mailing address</strong></p>
+          <p>
+            Teneq Consulting LLC<br />
+            30 N Gould St Ste N<br />
+            Sheridan, WY 82801<br />
+            United States
+          </p>
+
+          <h2>13. What this notice does not replace</h2>
+          <p>
+            This notice is transparency information. It does not replace, and
+            does not by itself satisfy, any of the following that may be
+            required before or during use of the service:
+          </p>
+          <ul>
+            <li>a data processing agreement and Standard Contractual Clauses with customers subject to GDPR/UK GDPR;</li>
+            <li>a published subprocessor list;</li>
+            <li>biometric notices and written consents from individuals (BIPA, Texas, Washington) obtained by the customer;</li>
+            <li>a published biometric retention and destruction schedule;</li>
+            <li>data protection or AI impact assessments where required; and</li>
+            <li>records of processing activities where required.</li>
+          </ul>
+
+          <h2>14. Changes to this notice</h2>
+          <p>
+            We will update this notice as the service and its vendors change,
+            and post the current version on this page with its date.
+            <em>Draft note: decide whether material changes get advance notice
+            (email or dashboard) before publication.</em>
+          </p>
+
+          <p class="legal-copy__meta">
+            Draft dated 7 December 2026. Not published. Prepared for operator
+            and legal review.
+          </p>
+        </div>
+      </section>
+    </main>
+
+{% include "_footer.html" %}
+{% endblock %}

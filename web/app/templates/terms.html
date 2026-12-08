@@ -1,0 +1,518 @@
+{% extends "base.html" %}
+
+{% block title %}Terms of Service (Draft) | BlitzID{% endblock %}
+{% block description %}Draft terms of service for the BlitzID hosted service, operated by Teneq Consulting LLC.{% endblock %}
+
+{% block body_class %}legal-page{% endblock %}
+
+{% block body %}
+
+    <main id="main">
+      <section class="section legal-page__body">
+        <div class="container legal-copy">
+          <p class="app-alert app-alert--warning">
+            <strong>Draft for operator and legal review. Not published. Not in
+            effect.</strong>
+            Bracketed items marked “Draft note” are open points that must be
+            resolved before these Terms are published.
+          </p>
+
+          <h1>Terms of Service</h1>
+          <p class="legal-copy__meta">
+            Draft dated 7 December 2026. Operated by Teneq Consulting LLC.
+          </p>
+
+          <p class="lead">
+            These Terms govern the paid hosted BlitzID service. They are a
+            contract between you and Teneq Consulting LLC.
+          </p>
+
+          <h2>1. Parties and scope</h2>
+          <p>
+            “Teneq”, “we”, “us”: Teneq Consulting LLC, a Wyoming limited
+            liability company.
+          </p>
+          <p><strong>Mailing address</strong></p>
+          <p>
+            Teneq Consulting LLC<br />
+            30 N Gould St Ste N<br />
+            Sheridan, WY 82801<br />
+            United States
+          </p>
+          <p>
+            “You”, “Customer”: the business or organization on whose behalf the
+            service is used. “Service”: the hosted BlitzID dashboard (blitzid.io)
+            and API (api.blitzid.io) operated by Teneq.
+          </p>
+          <p>
+            <strong>These Terms apply only to the hosted Service.</strong> The
+            BlitzID software is also distributed as open source under the MIT
+            License, granted by its copyright holder (see the LICENSE file in
+            the project repository). That license governs your use,
+            modification, and redistribution of the software — including
+            self-hosting it — and is independent of these Terms. Teneq makes no
+            commitments about self-hosted deployments; whoever operates a
+            self-hosted deployment is responsible for it, including the data
+            they process with it. Model weights and other bundled components
+            carry their own upstream licenses.
+          </p>
+
+          <h2>2. Who may use the Service</h2>
+          <p>
+            The hosted Service is offered to businesses and organizations in
+            the United States. You represent that:
+          </p>
+          <ul>
+            <li>you are acting on behalf of a business or organization, not for purely personal purposes;</li>
+            <li>you have authority to bind that organization to these Terms; and</li>
+            <li>you are at least 18 years old.</li>
+          </ul>
+          <p>
+            <em>Draft note: the current sign-in flow (Google or GitHub OAuth)
+            does not restrict registration to business users; confirm whether
+            consumer sign-up will be blocked, and whether any non-U.S.
+            customers will be accepted (the Privacy Notice assumes U.S.
+            customers).</em>
+          </p>
+
+          <h2>3. How you accept these Terms</h2>
+          <p>
+            By creating an account, signing in, or calling the API, you agree
+            to these Terms. If you do not agree, do not use the Service. The
+            sign-in screen displays: “By continuing, you agree to the Terms and
+            Privacy Policy.”
+          </p>
+          <p>
+            <em>Draft note: recommend explicit clickwrap (a checkbox or “I
+            agree” at first sign-in, with a record of acceptance) before
+            publication.</em>
+          </p>
+          <p>
+            <strong>The Privacy Notice is separate.</strong> It describes our
+            data practices and is not part of this contract. Agreeing to these
+            Terms is not consent to any processing of personal data.
+          </p>
+
+          <h2>4. Accounts and API keys</h2>
+          <ul>
+            <li>
+              Sign-in is through Google or GitHub. You must keep access to
+              those accounts secure and tell us promptly if you suspect
+              compromise.
+            </li>
+            <li>
+              API keys authenticate your API calls. Each key’s secret is shown
+              once at creation and then stored only in a protected one-way
+              form that cannot be read back. You are responsible
+              for all activity under your keys.
+            </li>
+            <li>
+              Store keys safely, rotate or revoke them from the dashboard if
+              they may be exposed, and do not embed them in client-side or
+              public code.
+            </li>
+            <li>
+              Notify <a href="mailto:hello@blitzid.io">hello@blitzid.io</a>
+              immediately if a key is exposed.
+            </li>
+            <li>
+              Plans limit the number of API keys (section 8). Rotated keys
+              remain valid for 24 hours to allow rollover.
+            </li>
+          </ul>
+
+          <h2>5. What the Service does</h2>
+          <p>
+            BlitzID reads identity documents. Depending on the analyses you
+            request, it returns OCR text, MRZ (machine readable zone) fields,
+            barcode (AAMVA driver’s license) fields, structured document
+            records, and cross-checks between them. Optional face features
+            compare two face images, check liveness through a challenge
+            (turn head, smile, move closer), score presentation attacks
+            (anti-spoofing), and — only when explicitly requested — estimate
+            age band, gender, and coarse race/ethnicity labels from a face.
+            The hosted Service is in preview: features, models, and limits may
+            change.
+          </p>
+
+          <h2>6. Acceptable use</h2>
+          <p>You may not:</p>
+          <ul>
+            <li>
+              submit documents or images you are not authorized to process, or
+              that you have no legal basis to process (see section 7);
+            </li>
+            <li>use the Service for unlawful, fraudulent, or deceptive purposes;</li>
+            <li>
+              attempt to circumvent quotas, rate limits, or usage measurement,
+              probe or disrupt the Service, or access other customers’ data;
+            </li>
+            <li>resell or sublicense the Service without a written agreement with us;</li>
+            <li>
+              use outputs to discriminate against any person, or to make
+              eligibility, credit, insurance, employment, housing, education
+              admission, risk, or identity decisions about a person solely on
+              the basis of automated outputs;
+            </li>
+            <li>
+              use age, gender, or race/ethnicity attribute estimates for any
+              decision about a person — they are model opinions over coarse
+              categories, can be wrong for any individual, and are restricted
+              by biometric and AI laws in several jurisdictions. In
+              particular, systems that infer race from biometric data are a
+              prohibited practice in the EU, and such outputs are restricted
+              in consequential-decision contexts under Illinois employment law
+              (effective 1 January 2026) and Colorado’s automated
+              decision-making law (effective 1 January 2027);
+            </li>
+            <li>
+              use the Service to build or expand facial recognition databases
+              from untargeted scraping, or for unlawful surveillance;
+            </li>
+            <li>
+              submit content that infringes others’ rights or contains
+              malware.
+            </li>
+          </ul>
+          <p>
+            We may investigate violations and suspend access (section 12).
+          </p>
+
+          <h2>7. Your authority to submit data</h2>
+          <p>
+            You are responsible for the documents and images you submit and for
+            your own compliance in using the outputs. Before submitting
+            material, you must have:
+          </p>
+          <ul>
+            <li>
+              the authority to process each document (the document holder’s
+              request, consent, or another lawful basis);
+            </li>
+            <li>
+              any notice and consent required for biometric processing — where
+              you use face matching, liveness, or attribute analyses on
+              individuals in Illinois, Texas, or Washington (or elsewhere with
+              similar laws), you must inform the individual and obtain the
+              required written release or consent before submitting their face
+              image; and
+            </li>
+            <li>
+              your own notices and policies for the people whose data you
+              process.
+            </li>
+          </ul>
+          <p>
+            For the data in sections 4–5 of the Privacy Notice (documents and
+            job data) you are the controller/business and Teneq processes on
+            your instructions. You instruct us to process submitted data to
+            provide the analyses you request and to operate, secure, and
+            support the Service.
+          </p>
+          <p>
+            We do not use your documents, images, or results to train our own
+            machine-learning models. <em>Draft note: structured extraction and
+            consistency checks send the document’s OCR text to the model
+            endpoint that powers the hosted Service (see the Privacy Notice,
+            section 5.7); the model provider’s terms on retention and training
+            must be verified and disclosed before publication.</em>
+          </p>
+
+          <h2>8. Plans, quotas, and fees</h2>
+          <p>Self-serve plans (prices in USD, per month):</p>
+          <ul>
+            <li>
+              <strong>Starter — $5/month:</strong> 1,000 requests per month, 1
+              API key, 30 requests per minute.
+            </li>
+            <li>
+              <strong>Pro — $19/month:</strong> 10,000 requests per month, 5
+              API keys, 120 requests per minute.
+            </li>
+            <li>
+              <strong>Enterprise — custom:</strong> negotiated volume, keys,
+              and rate limits, with self-host or VPC deployment and SSO/SAML
+              options available. Enterprise terms (including any service
+              levels) are agreed separately in writing; contact
+              <a href="mailto:hello@blitzid.io">hello@blitzid.io</a>.
+            </li>
+          </ul>
+          <p>
+            There is no free tier and no free trial on the hosted Service.
+          </p>
+          <p>
+            <strong>Quotas and rate limits.</strong> Monthly request quotas and
+            per-minute rate limits are enforced per organization. Requests
+            over the per-minute limit or the monthly quota are rejected and
+            are not billed. Usage is counted per calendar month
+            and shown in the dashboard.
+          </p>
+          <p>
+            <strong>Taxes.</strong> Prices exclude taxes, which Stripe
+            calculates and collects where applicable. Checkout collects your
+            billing address and, where supported, a tax identification number.
+          </p>
+
+          <h2>9. Billing, automatic renewal, and payment</h2>
+          <ul>
+            <li>
+              <strong>Subscription.</strong> Self-serve plans are monthly
+              subscriptions that <strong>automatically renew each month</strong>
+              until cancelled. By subscribing you authorize recurring charges
+              to your payment method at the then-current plan price until you
+              cancel.
+            </li>
+            <li>
+              <strong>Payment processing.</strong> Payments run through Stripe.
+              Stripe presents the recurring billing terms and price before you
+              pay and issues your invoices. You can manage payment methods and
+              download invoices in the Stripe customer portal (“Manage
+              billing” in the dashboard).
+            </li>
+            <li>
+              <strong>Failed payments.</strong> If a renewal payment fails, API
+              access continues for a 3-day grace period while Stripe retries.
+              If payment is not resolved, API keys are suspended and access
+              stops until the payment method is updated. If the subscription
+              ends unpaid, your plan is removed.
+            </li>
+          </ul>
+
+          <h2>10. Plan changes, cancellation, and refunds</h2>
+          <ul>
+            <li>
+              <strong>Plan changes.</strong> Upgrade or downgrade from the
+              dashboard; you are sent to Stripe to confirm. Stripe shows any
+              price adjustment (including proration) before you confirm.
+              <em>Draft note: proration behavior is a Stripe portal setting
+              (immediate-with-proration vs. end-of-period); confirm the
+              production setting and align this sentence before
+              publication.</em>
+            </li>
+            <li>
+              <strong>Cancellation.</strong> Cancel any time through the
+              Stripe customer portal. Cancellation takes effect at the end of
+              the current billing period: your plan will not renew, and you
+              keep access until the period ends. After that, API access stops.
+            </li>
+            <li>
+              <strong>Refunds.</strong> Except where required by applicable
+              law, fees are non-refundable and cancelling mid-period does not
+              produce a partial refund. <em>Draft note: operator decision — no
+              refund policy exists in the product today; confirm this clause or
+              replace it before publication.</em>
+            </li>
+            <li>
+              <strong>Price and plan changes.</strong> We may change prices,
+              plan limits, or plan features.
+              <em>Draft note: decide and implement an advance-notice rule
+              (for example, notice before the renewal at which a price change
+              takes effect) before publication; no notice mechanism exists
+              today.</em>
+            </li>
+          </ul>
+
+          <h2>11. Outputs can be wrong — no guarantee of accuracy</h2>
+          <p>
+            <strong>The Service reads documents with machine learning and its
+            outputs are estimates. Extraction, structured fields, and
+            consistency checks can be wrong, incomplete, or misleading, and do
+            not establish that a document is genuine, valid, unexpired,
+            unaltered, or issued by any authority — or that the person
+            presenting it is the person depicted.</strong> Face matching
+            returns a similarity score, not a proof of identity. Liveness and
+            anti-spoofing scores are advisory and cannot detect every attack
+            (for example, sophisticated replay or synthetic media). Attribute
+            estimates (age, gender, race/ethnicity) are unreliable for
+            individuals and must not drive decisions about people.
+          </p>
+          <p>
+            You must implement appropriate human review and your own decision
+            rules. Outputs are a tool, not an identity determination, not
+            legal advice, and not a substitute for your compliance obligations
+            (including any KYC, AML, age-verification, or onboarding duties).
+            “You keep the rules” means exactly that: decisions and their
+            consequences are yours.
+          </p>
+
+          <h2>12. Suspension and termination</h2>
+          <ul>
+            <li>
+              <strong>Suspension.</strong> We may suspend or limit access
+              immediately if: payment is overdue after the grace period; you
+              materially breach these Terms (including the acceptable-use or
+              authority requirements); your use creates a security risk or
+              could subject the Service or others to liability; or we are
+              required to by law. Where practicable we will notify you and
+              allow a cure period.
+            </li>
+            <li>
+              <strong>Termination.</strong> Either party may terminate for
+              material breach not cured within 15 days of notice. We may
+              discontinue the hosted Service with reasonable notice. On
+              cancellation (section 10) access ends at the close of the paid
+              period.
+            </li>
+            <li>
+              <strong>Effect.</strong> On termination, API access stops and
+              keys are revoked. Fees already incurred remain due. How we
+              handle data after termination is described in the Privacy
+              Notice (deletion on request; records kept where legally
+              required).
+            </li>
+          </ul>
+
+          <h2>13. Intellectual property</h2>
+          <ul>
+            <li>
+              Teneq and its licensors own the hosted Service (dashboard,
+              hosted API, models operated by us). These Terms grant you a
+              limited, non-exclusive right to use the Service per your plan.
+            </li>
+            <li>
+              The open-source BlitzID software is licensed under the MIT
+              License by its copyright holder; nothing in these Terms changes
+              that license.
+            </li>
+            <li>
+              You retain all rights in the documents and data you submit. You
+              grant us only the rights needed to process them to provide and
+              secure the Service.
+            </li>
+            <li>
+              If you give us feedback about the Service, we may use it without
+              obligation to you.
+            </li>
+          </ul>
+
+          <h2>14. Disclaimers</h2>
+          <p>
+            To the maximum extent permitted by law, the Service is provided
+            “as is” and “as available”, without warranties of any kind, express
+            or implied, including merchantability, fitness for a particular
+            purpose, accuracy, and non-infringement. We do not warrant that
+            the Service will be uninterrupted, error-free, or free of harmful
+            components, or that outputs will meet your requirements.
+          </p>
+          <p>
+            <strong>No service level agreement applies to self-serve
+            plans.</strong> We make no uptime, support-response, or accuracy
+            guarantee. Any service levels apply only if agreed separately in
+            writing (for example, an Enterprise agreement).
+          </p>
+
+          <h2>15. Limitation of liability</h2>
+          <p>
+            To the maximum extent permitted by law:
+          </p>
+          <ul>
+            <li>
+              neither party is liable for indirect, incidental, special,
+              consequential, or punitive damages, or for lost profits, lost
+              data, or business interruption, even if advised of the
+              possibility; and
+            </li>
+            <li>
+              Teneq’s aggregate liability arising out of or relating to the
+              Service or these Terms shall not exceed the fees you paid to
+              Teneq for the Service in the twelve (12) months before the event
+              giving rise to the claim.
+            </li>
+          </ul>
+          <p>
+            <em>Draft note for counsel: set the cap and carve-outs (for
+            example, breach of confidentiality or data obligations,
+            indemnification, IP infringement, gross negligence or willful
+            misconduct, and any liability that cannot be limited by law).
+            Confirm consistency with Enterprise agreements.</em>
+          </p>
+          <p>
+            Some jurisdictions do not allow certain limitations; in those
+            cases the limitation applies to the maximum extent permitted.
+            Nothing in these Terms limits rights you have under applicable law
+            that cannot be waived by contract.
+          </p>
+
+          <h2>16. Indemnity</h2>
+          <p>
+            <em>Draft note for counsel: proposed structure — you indemnify
+            Teneq against claims arising from (a) documents or data you submit
+            without authority or required consents, (b) your use of outputs in
+            decisions about people, and (c) your material breach of these
+            Terms; Teneq indemnifies you against claims that the Service
+            infringes third-party IP (scope, exclusions, and process to be
+            drafted by counsel).</em>
+          </p>
+
+          <h2>17. Governing law and dispute resolution</h2>
+          <p>
+            These Terms are governed by the laws of the State of Wyoming,
+            United States, without regard to its conflict-of-laws rules. The
+            state and federal courts located in Wyoming have exclusive
+            jurisdiction over disputes arising from these Terms, and each
+            party consents to venue there.
+          </p>
+          <p>
+            <em>Draft note for counsel: confirm venue (Sheridan County) and
+            decide whether to include arbitration and/or class-action waiver;
+            none is included in this draft. If customers include consumers or
+            non-U.S. parties, mandatory consumer protections and jurisdiction
+            rules may override parts of this section.</em>
+          </p>
+          <p>
+            Nothing in these Terms limits mandatory rights under applicable
+            law, including any consumer or unfair-practices protections that
+            cannot be excluded by agreement.
+          </p>
+
+          <h2>18. General</h2>
+          <ul>
+            <li>
+              <strong>Changes to these Terms.</strong> We may update these
+              Terms; the current version is on this page with its date.
+              <em>Draft note: decide whether material changes (price, renewal,
+              liability) require advance notice and renewed acceptance before
+              publication.</em>
+            </li>
+            <li>
+              <strong>Entire agreement.</strong> These Terms, together with
+              any order form or Enterprise agreement and the Privacy Notice
+              (for information only), are the entire agreement about the
+              hosted Service. If there is a conflict, an Enterprise agreement
+              controls, then these Terms.
+            </li>
+            <li>
+              <strong>Severability and waiver.</strong> If part of these Terms
+              is unenforceable, the rest remains in effect. Failure to enforce
+              a term is not a waiver.
+            </li>
+            <li>
+              <strong>Assignment.</strong> You may not assign these Terms
+              without our consent; we may assign them to an affiliate or in
+              connection with a merger, acquisition, or sale of assets.
+            </li>
+            <li>
+              <strong>Force majeure.</strong> Neither party is liable for
+              failures caused by events beyond reasonable control.
+            </li>
+            <li>
+              <strong>Notices.</strong> We may notify you through the
+              dashboard or by email to your account address. Notices to us:
+              <a href="mailto:hello@blitzid.io">hello@blitzid.io</a> or the
+              mailing address in section 1.
+            </li>
+            <li>
+              <strong>Survival.</strong> Sections 11–17 survive termination.
+            </li>
+          </ul>
+
+          <p class="legal-copy__meta">
+            Draft dated 7 December 2026. Not published. Prepared for operator
+            and legal review.
+          </p>
+        </div>
+      </section>
+    </main>
+
+{% include "_footer.html" %}
+{% endblock %}

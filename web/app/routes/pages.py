@@ -41,12 +41,18 @@ def login(request: Request) -> Response:
 
 @router.get("/privacy", response_class=HTMLResponse)
 def privacy(request: Request) -> HTMLResponse:
-    return render_page(request, "legal.html", "privacy", title="Privacy")
+    """Privacy notice. Production keeps the placeholder until approval."""
+    if request.app.state.settings.environment == "production":
+        return render_page(request, "legal.html", "privacy", title="Privacy")
+    return render_page(request, "privacy.html", "privacy")
 
 
 @router.get("/terms", response_class=HTMLResponse)
 def terms(request: Request) -> HTMLResponse:
-    return render_page(request, "legal.html", "terms", title="Terms")
+    """Terms of service. Production keeps the placeholder until approval."""
+    if request.app.state.settings.environment == "production":
+        return render_page(request, "legal.html", "terms", title="Terms")
+    return render_page(request, "terms.html", "terms")
 
 
 @router.get("/healthz")

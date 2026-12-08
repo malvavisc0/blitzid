@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from html import unescape
 from pathlib import Path
 from urllib.robotparser import RobotFileParser
@@ -14,49 +13,18 @@ from app.config import Settings
 from app.main import create_app
 
 
-@pytest.fixture
-def schema_file(tmp_path: Path) -> Path:
-    path = tmp_path / "openapi.json"
-    path.write_text(
-        json.dumps(
-            {
-                "openapi": "3.1.0",
-                "info": {"title": "BlitzID API", "version": "9.9.9"},
-                "paths": {},
-            }
-        ),
-        encoding="utf-8",
-    )
-    return path
+def _assert_landing_hero(text: str) -> None:
+    assert "You keep the rules" in text
+    assert "/static/passport-specimen.webp" in text
+    assert 'href="/docs">Read the docs</a>' in text
+    assert 'href="#pricing">View hosted plans</a>' in text
+    assert 'id="pricing"' in text
+    assert "<span>Hosted plans from $5/month</span>" in text
 
 
-@pytest.fixture
-def client(schema_file: Path) -> TestClient:
-    return TestClient(
-        create_app(
-            Settings(
-                openapi_path=schema_file,
-                environment="test",
-                version="9.9.9",
-                database_url="sqlite+pysqlite:///:memory:",
-                session_secret="test-session-secret",
-                app_base_url="http://testserver",
-            )
-        )
-    )
-
-
-def test_landing_renders(client: TestClient) -> None:
-    response = client.get("/")
-    assert response.status_code == 200
-    assert "You keep the rules" in response.text
-    assert "/static/passport-specimen.webp" in response.text
-    assert 'href="/docs">Read the docs</a>' in response.text
-    assert 'href="#pricing">View hosted plans</a>' in response.text
-    assert 'id="pricing"' in response.text
-    assert "<span>Hosted plans from $5/month</span>" in response.text
-    assert 'id="developers-title">Submit, poll, save</h2>' in response.text
-    lead = response.text.split('<p class="lead">', 1)[1].split("</p>", 1)[0]
+def _assert_landing_copy(text: str) -> None:
+    assert 'id="developers-title">Submit, poll, save</h2>' in text
+    lead = text.split('<p class="lead">', 1)[1].split("</p>", 1)[0]
     assert " ".join(lead.split()) == (
         "Extract names, document numbers, and expiry dates from passports, "
         "ID cards, and driver's licenses as JSON."
@@ -64,21 +32,35 @@ def test_landing_renders(client: TestClient) -> None:
     assert (
         "MRZ check digits test whether the encoded fields are consistent, "
         "not whether the document is genuine."
-    ) in " ".join(response.text.split())
+    ) in " ".join(text.split())
+
+
+def _assert_landing_retention(text: str) -> None:
     assert '<section class="retention-panel" aria-labelledby="retention-title">' in (
-        response.text
+        text
     )
-    assert "What gets stored" in response.text
-    assert 'id="faq"' in response.text
-    assert '<ol class="retention">' in response.text
-    assert (
-        'href="mailto:sales@blitzid.io?subject=BlitzID%20Enterprise"' in response.text
-    )
-    footer = response.text.split('<footer class="site-footer">', 1)[1]
+    assert "What gets stored" in text
+    assert 'id="faq"' in text
+    assert '<ol class="retention">' in text
+    assert 'href="mailto:hello@blitzid.io?subject=BlitzID%20Enterprise"' in text
+
+
+def _assert_landing_footer(text: str) -> None:
+    footer = text.split('<footer class="site-footer">', 1)[1]
     assert footer.lstrip().startswith('<div class="container footer-grid">')
     assert "mailto:" not in footer
     assert 'href="/docs">Docs</a>' in footer
     assert 'href="/#pricing">Pricing</a>' in footer
+
+
+def test_landing_renders(client: TestClient) -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    text = response.text
+    _assert_landing_hero(text)
+    _assert_landing_copy(text)
+    _assert_landing_retention(text)
+    _assert_landing_footer(text)
     assert 'href="https://github.com/malvavisc0/blitzid#http-api"' not in response.text
     assert "{{" not in response.text
 
@@ -95,6 +77,34 @@ def test_docs_render_the_interactive_reference(client: TestClient) -> None:
     assert '<header class="site-header">' not in response.text
     assert 'class="skip-link"' not in response.text
     assert "{{" not in response.text
+
+
+def _assert_share_head_fields(
+    head: str, path: str, title: str, description: str
+) -> None:
+    assert f"<title>{title}</title>" in head
+    assert f'<meta name="description" content="{description}"' in head
+    assert f'<link rel="canonical" href="http://testserver{path}"' in head
+    assert f'<meta property="og:url" content="http://testserver{path}"' in head
+    assert 'name="robots"' not in head
+    assert '<meta name="twitter:card" content="summary_large_image"' in head
+
+
+def _assert_share_images(head: str, title: str, description: str) -> None:
+    fields = {
+        "title": title,
+        "description": description,
+        "image": "http://testserver/static/og.png?v=2",
+        "image:alt": (
+            "BlitzID extracts a document number from a specimen passport "
+            "and returns it as JSON."
+        ),
+    }
+    for field, value in fields.items():
+        assert head.count(f'property="og:{field}" content="{value}"') == 1
+        assert head.count(f'name="twitter:{field}" content="{value}"') == 1
+    for field, value in (("type", "image/png"), ("width", "1200"), ("height", "630")):
+        assert f'property="og:image:{field}" content="{value}"' in head
 
 
 @pytest.mark.parametrize(
@@ -120,26 +130,8 @@ def test_public_share_metadata(
     response = client.get(path, params={"ref": "share"}, headers={"host": "internal"})
     assert response.status_code == 200
     head = unescape(" ".join(response.text.split("</head>", 1)[0].split()))
-    assert f"<title>{title}</title>" in head
-    assert f'<meta name="description" content="{description}"' in head
-    assert f'<link rel="canonical" href="http://testserver{path}"' in head
-    assert f'<meta property="og:url" content="http://testserver{path}"' in head
-    assert 'name="robots"' not in head
-    assert '<meta name="twitter:card" content="summary_large_image"' in head
-    fields = {
-        "title": title,
-        "description": description,
-        "image": "http://testserver/static/og.png?v=2",
-        "image:alt": (
-            "BlitzID extracts a document number from a specimen passport "
-            "and returns it as JSON."
-        ),
-    }
-    for field, value in fields.items():
-        assert head.count(f'property="og:{field}" content="{value}"') == 1
-        assert head.count(f'name="twitter:{field}" content="{value}"') == 1
-    for field, value in (("type", "image/png"), ("width", "1200"), ("height", "630")):
-        assert f'property="og:image:{field}" content="{value}"' in head
+    _assert_share_head_fields(head, path, title, description)
+    _assert_share_images(head, title, description)
 
 
 def test_share_image_is_a_large_png(client: TestClient) -> None:
@@ -156,10 +148,7 @@ def test_reference_endpoint_is_removed(client: TestClient) -> None:
     assert client.get("/reference").status_code == 404
 
 
-def test_login_preview(client: TestClient) -> None:
-    response = client.get("/login")
-    assert response.status_code == 200
-    header = response.text.split("</header>", 1)[0]
+def _assert_login_header(header: str) -> None:
     assert '<header class="site-header">' in header
     assert 'href="/" aria-label="BlitzID home"' in header
     assert '<nav class="nav-menu"' in header
@@ -168,13 +157,24 @@ def test_login_preview(client: TestClient) -> None:
     assert 'href="/#faq"' not in header
     assert 'href="https://github.com/malvavisc0/blitzid"' not in header
     assert 'href="/login"' not in header
-    footer = response.text.split('<footer class="app-footer">', 1)[1]
+
+
+def _assert_login_body(text: str) -> None:
+    assert 'id="login-title"' in text
+    assert "Sign-in isn't available on this deployment" in text
+    assert "/auth/login/" not in text
+    assert "{{" not in text
+
+
+def test_login_preview(client: TestClient) -> None:
+    response = client.get("/login")
+    assert response.status_code == 200
+    text = response.text
+    _assert_login_header(text.split("</header>", 1)[0])
+    footer = text.split('<footer class="app-footer">', 1)[1]
     assert 'href="https://github.com/malvavisc0/blitzid"' in footer
     assert ">GitHub repository</a>" in footer
-    assert 'id="login-title"' in response.text
-    assert "Sign-in isn't available on this deployment" in response.text
-    assert "/auth/login/" not in response.text
-    assert "{{" not in response.text
+    _assert_login_body(text)
 
 
 @pytest.mark.parametrize("path", ["/login", "/privacy", "/terms", "/missing"])
@@ -203,7 +203,10 @@ def test_pricing_redirects_to_the_landing_section(client: TestClient) -> None:
 
 
 def test_legal_pages_render(client: TestClient) -> None:
-    for path, title in (("/privacy", "Privacy"), ("/terms", "Terms")):
+    for path, title in (
+        ("/privacy", "Privacy Notice"),
+        ("/terms", "Terms of Service"),
+    ):
         response = client.get(path)
         assert response.status_code == 200
         assert f"<h1>{title}</h1>" in response.text
@@ -255,13 +258,7 @@ def test_security_headers(client: TestClient) -> None:
     assert "https://*.googleusercontent.com" in csp
 
 
-@pytest.mark.parametrize("path", ["/", "/privacy", "/missing"])
-def test_public_pages_share_the_signed_out_header(
-    client: TestClient, path: str
-) -> None:
-    response = client.get(path)
-    assert response.text.count('<header class="site-header">') == 1
-    header = response.text.split("</header>", 1)[0]
+def _assert_signed_out_header(header: str) -> None:
     assert 'href="/docs"' not in header
     assert 'href="/#pricing">Pricing</a>' in header
     assert 'href="/#faq">FAQs</a>' in header
@@ -270,6 +267,16 @@ def test_public_pages_share_the_signed_out_header(
     assert 'href="/login">Sign in</a>' in header
     assert 'href="/dashboard"' not in header
     assert "csrf_token" not in header
+
+
+@pytest.mark.parametrize("path", ["/", "/privacy", "/missing"])
+def test_public_pages_share_the_signed_out_header(
+    client: TestClient, path: str
+) -> None:
+    response = client.get(path)
+    assert response.text.count('<header class="site-header">') == 1
+    header = response.text.split("</header>", 1)[0]
+    _assert_signed_out_header(header)
     assert "set-cookie" not in response.headers
     assert response.headers["cache-control"] == "no-store"
 

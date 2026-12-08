@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import calendar
+import json
 import math
 import uuid
 from collections.abc import Mapping
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app import audit, auth
@@ -32,13 +33,20 @@ from app.keys import (
     key_status,
 )
 from app.models import (
+    AnalysisOutcomeDaily,
     ApiKey,
+    ApiRequestDaily,
+    AuditLog,
+    Identity,
+    Membership,
+    Organization,
     UsageDaily,
     UsageEndpointDaily,
+    User,
     aware_utc,
     utcnow,
 )
-from app.plans import SELF_SERVE_PLANS, limits_for
+from app.plans import SELF_SERVE_PLANS, Plan, limits_for
 from app.templating import render_page
 
 router = APIRouter()
@@ -59,6 +67,15 @@ _ERRORS = {
     "change-unavailable": "Plan switching is not available for this subscription.",
     "cancel-plan": "Could not open Stripe cancellation. Try Manage billing.",
     "cancel-unavailable": "Cancellation isn't available for this plan.",
+    "delete-billing": (
+        "Cancel your plan before deleting your account (Current plan → Cancel "
+        "plan), then try again."
+    ),
+    "delete-members": (
+        "You are the only owner of an organization with other members. "
+        "Transfer ownership or remove the other members first."
+    ),
+    "inactive": "Only active keys can be rotated.",
 }
 
 _CHECKOUT_NOTICES = {
@@ -81,14 +98,15 @@ def _dashboard_flags(
             and context["local_billing"]
             and query.get("cancel") == "1"
         ),
+        "confirming_account_deletion": query.get("delete") == "1",
         "comparing_plans": (context["can_switch_plan"] and query.get("plans") == "1"),
     }
 
 
-def _dashboard_notice(
+def _billing_result_notice(
     query: Mapping[str, str], context: dict[str, Any]
 ) -> tuple[str, str]:
-    """Return the dashboard notice and tone for a checkout or billing result."""
+    """Notice and tone for a checkout or billing return."""
     checkout = query.get("checkout")
     if checkout == "success":
         if context["entitled"]:
@@ -108,6 +126,15 @@ def _dashboard_notice(
     ):
         return "Preview plan canceled. Your account and keys were kept.", "ok"
     return _CHECKOUT_NOTICES.get(checkout or "", ("", ""))
+
+
+def _dashboard_notice(
+    query: Mapping[str, str], context: dict[str, Any]
+) -> tuple[str, str]:
+    """Return the dashboard notice and tone for a checkout or billing result."""
+    if query.get("notice") == "key-revoked":
+        return "API key revoked. Requests using it now fail.", "ok"
+    return _billing_result_notice(query, context)
 
 
 def _usage_series(db: Session, org_id: uuid.UUID, today: date) -> list[int]:
@@ -159,6 +186,23 @@ def _usage_projection(used: int, quota: int | None, today: date) -> str | None:
         f"On pace for {projected:,} of {quota:,} requests{limit}"
         f" · resets {reset:%b %d} (UTC)"
     )
+
+
+def _at_key_limit(
+    db: Session,
+    org_id: uuid.UUID,
+    limits: Plan | None,
+    exclude: uuid.UUID | None = None,
+) -> bool:
+    """Whether active keys already fill the plan's key slot budget."""
+    if limits is None or limits.max_keys is None:
+        return False
+    active = sum(
+        1
+        for key in db.scalars(select(ApiKey).where(ApiKey.org_id == org_id))
+        if key.id != exclude and is_active(key, utcnow())
+    )
+    return active >= limits.max_keys
 
 
 def _dashboard_context(
@@ -255,13 +299,7 @@ def create_key(
     if not is_entitled(ctx.org):
         return RedirectResponse("/dashboard?error=plan", status_code=303)
     db.refresh(ctx.org, with_for_update=True)
-    limits = limits_for(ctx.org.plan)
-    active = sum(
-        1
-        for key in db.scalars(select(ApiKey).where(ApiKey.org_id == ctx.org.id))
-        if is_active(key, utcnow())
-    )
-    if limits and limits.max_keys is not None and active >= limits.max_keys:
+    if _at_key_limit(db, ctx.org.id, limits_for(ctx.org.plan)):
         return RedirectResponse("/dashboard?error=keylimit", status_code=303)
     generated = generate_api_key()
     key = ApiKey(
@@ -319,7 +357,7 @@ def revoke_key(
         )
         db.commit()
         request.app.state.key_cache.invalidate_key(str(ctx.org.id), key.prefix)
-    return RedirectResponse("/dashboard", status_code=303)
+    return RedirectResponse("/dashboard?notice=key-revoked", status_code=303)
 
 
 @router.post("/dashboard/keys/{key_id}/rotate", response_class=HTMLResponse)
@@ -336,16 +374,11 @@ def rotate_key(
     old = db.get(ApiKey, key_id)
     if old is None or old.org_id != ctx.org.id:
         return RedirectResponse("/dashboard?error=notfound", status_code=303)
+    if not is_active(old, utcnow()):
+        return RedirectResponse("/dashboard?error=inactive", status_code=303)
     db.refresh(ctx.org, with_for_update=True)
-    limits = limits_for(ctx.org.plan)
-    if limits and limits.max_keys is not None:
-        active = sum(
-            1
-            for key in db.scalars(select(ApiKey).where(ApiKey.org_id == ctx.org.id))
-            if key.id != old.id and is_active(key, utcnow())
-        )
-        if active >= limits.max_keys:
-            return RedirectResponse("/dashboard?error=keylimit", status_code=303)
+    if _at_key_limit(db, ctx.org.id, limits_for(ctx.org.plan), exclude=old.id):
+        return RedirectResponse("/dashboard?error=keylimit", status_code=303)
     generated = generate_api_key()
     old.expires_at = utcnow() + timedelta(hours=24)
     new = ApiKey(
@@ -382,3 +415,264 @@ def rotate_key(
             rotated=True,
         ),
     )
+
+
+def _iso(value: Any) -> str | None:
+    """ISO timestamp for export rows (SQLite hands some back naive)."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        normalized = aware_utc(value)
+        return normalized.isoformat() if normalized is not None else None
+    if hasattr(value, "isoformat"):
+        return str(value.isoformat())
+    return str(value)
+
+
+def _export_row(item: Any) -> dict[str, Any]:
+    """Serialize one model row for the account export."""
+    exported: dict[str, Any] = {}
+    for attr in item.__mapper__.column_attrs:
+        value = getattr(item, attr.key)
+        if isinstance(value, uuid.UUID):
+            exported[attr.key] = str(value)
+        elif hasattr(value, "isoformat"):
+            exported[attr.key] = _iso(value)
+        else:
+            exported[attr.key] = value
+    return exported
+
+
+def _account_export(db: Session, ctx: auth.SessionContext) -> dict[str, Any]:
+    """Everything the account stores (Privacy Notice, section 11).
+
+    Key secrets are one-way hashes and are never included; the export
+    carries names, prefixes, and timestamps only.
+    """
+    user = ctx.user
+    memberships = list(
+        db.scalars(
+            select(Membership)
+            .where(Membership.user_id == user.id)
+            .order_by(Membership.created_at)
+        )
+    )
+    org_ids = [m.org_id for m in memberships]
+    orgs = list(
+        db.scalars(
+            select(Organization)
+            .where(Organization.id.in_(org_ids))
+            .order_by(Organization.created_at)
+        )
+    )
+    keys = list(
+        db.scalars(
+            select(ApiKey).where(ApiKey.org_id.in_(org_ids)).order_by(ApiKey.created_at)
+        )
+    )
+
+    def rows(model: Any, order: Any) -> list[dict[str, Any]]:
+        statement = select(model).where(model.org_id.in_(org_ids)).order_by(order)
+        return [_export_row(item) for item in db.scalars(statement)]
+
+    return {
+        "format": "blitzid-account-export",
+        "version": 1,
+        "generated_at": _iso(utcnow()),
+        "note": (
+            "API key secrets are stored only as one-way hashes and are never "
+            "included in this export."
+        ),
+        "user": {
+            "id": str(user.id),
+            "email": user.email,
+            "name": user.name,
+            "avatar_url": user.avatar_url,
+            "created_at": _iso(user.created_at),
+        },
+        "identities": [
+            {
+                "provider": identity.provider,
+                "created_at": _iso(identity.created_at),
+            }
+            for identity in db.scalars(
+                select(Identity)
+                .where(Identity.user_id == user.id)
+                .order_by(Identity.created_at)
+            )
+        ],
+        "organizations": [
+            {
+                "id": str(org.id),
+                "name": org.name,
+                "plan": org.plan,
+                "subscription_status": org.subscription_status,
+                "stripe_customer_id": org.stripe_customer_id,
+                "current_period_end": _iso(org.current_period_end),
+                "cancel_at": _iso(org.cancel_at),
+                "created_at": _iso(org.created_at),
+            }
+            for org in orgs
+        ],
+        "memberships": [
+            {
+                "org_id": str(membership.org_id),
+                "role": membership.role,
+                "created_at": _iso(membership.created_at),
+            }
+            for membership in memberships
+        ],
+        "api_keys": [
+            {
+                "id": str(key.id),
+                "org_id": str(key.org_id),
+                "name": key.name,
+                "prefix": key.prefix,
+                "created_by": str(key.created_by),
+                "created_at": _iso(key.created_at),
+                "last_used_at": _iso(key.last_used_at),
+                "expires_at": _iso(key.expires_at),
+                "revoked_at": _iso(key.revoked_at),
+            }
+            for key in keys
+        ],
+        "usage_daily": rows(UsageDaily, UsageDaily.day),
+        "usage_endpoint_daily": rows(UsageEndpointDaily, UsageEndpointDaily.day),
+        "request_activity_daily": rows(ApiRequestDaily, ApiRequestDaily.day),
+        "analysis_outcome_daily": rows(AnalysisOutcomeDaily, AnalysisOutcomeDaily.day),
+        "audit_events": rows(AuditLog, AuditLog.created_at),
+    }
+
+
+@router.get("/dashboard/export")
+def export_account(
+    request: Request, db: Annotated[Session, Depends(get_db)]
+) -> Response:
+    """Download everything the account stores as JSON (Privacy Notice §11)."""
+    ctx = auth.current_session(request, db)
+    payload = _account_export(db, ctx)
+    return Response(
+        content=json.dumps(payload, indent=2),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": 'attachment; filename="blitzid-account-export.json"',
+        },
+    )
+
+
+def _plan_deletion(db: Session, user: User) -> tuple[set[uuid.UUID], str | None]:
+    """Classify the user's organizations for account deletion.
+
+    Returns the ids of organizations to delete (the user is the only
+    member) and the first blocker preventing deletion, if any: an active
+    plan that is not already scheduled to end, or sole ownership of an
+    organization that has other members.
+    """
+    sole_org_ids: set[uuid.UUID] = set()
+    memberships = list(
+        db.scalars(select(Membership).where(Membership.user_id == user.id))
+    )
+    for membership in memberships:
+        others = db.scalar(
+            select(func.count())
+            .select_from(Membership)
+            .where(
+                Membership.org_id == membership.org_id,
+                Membership.user_id != user.id,
+            )
+        )
+        if not others:
+            org = db.get(Organization, membership.org_id)
+            if org is None:
+                continue
+            if (
+                org.subscription_status in CHECKOUT_BLOCKING_STATUSES
+                and org.cancel_at is None
+            ):
+                return set(), "delete-billing"
+            sole_org_ids.add(org.id)
+            continue
+        owners = db.scalar(
+            select(func.count())
+            .select_from(Membership)
+            .where(
+                Membership.org_id == membership.org_id,
+                Membership.role == "owner",
+            )
+        )
+        if membership.role == "owner" and owners == 1:
+            return set(), "delete-members"
+    return sole_org_ids, None
+
+
+def _delete_organization_data(request: Request, db: Session, org_id: uuid.UUID) -> None:
+    """Remove one organization's keys, usage, audit rows, and the org."""
+    for key in db.scalars(select(ApiKey).where(ApiKey.org_id == org_id)):
+        request.app.state.key_cache.invalidate_key(str(org_id), key.prefix)
+    for model in (
+        UsageDaily,
+        UsageEndpointDaily,
+        ApiRequestDaily,
+        AnalysisOutcomeDaily,
+        AuditLog,
+    ):
+        db.execute(delete(model).where(model.org_id == org_id))
+    db.execute(delete(ApiKey).where(ApiKey.org_id == org_id))
+    db.execute(delete(Membership).where(Membership.org_id == org_id))
+    org = db.get(Organization, org_id)
+    if org is not None:
+        db.delete(org)
+
+
+def _leave_shared_organization(db: Session, user: User, org_id: uuid.UUID) -> None:
+    """Remove the user's stake in an organization that outlives them.
+
+    ``api_keys.created_by`` cascades on user deletion, so keys the user
+    created in a shared organization move to a remaining member first.
+    """
+    successor = db.scalar(
+        select(Membership.user_id)
+        .where(Membership.org_id == org_id, Membership.user_id != user.id)
+        .order_by((Membership.role == "owner").desc())
+    )
+    if successor is not None:
+        db.execute(
+            update(ApiKey)
+            .where(ApiKey.org_id == org_id, ApiKey.created_by == user.id)
+            .values(created_by=successor)
+        )
+
+
+@router.post("/dashboard/delete")
+def delete_account(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    csrf_token: Annotated[str, Form()] = "",
+) -> Response:
+    """Delete the signed-in user's account and everything scoped to it.
+
+    Organizations where the user is the only member are deleted with their
+    keys, usage, and audit rows; memberships in shared organizations are
+    removed but the organization survives. Billing records stay where the
+    Privacy Notice (section 4.4) says they must.
+    """
+    ctx = auth.current_session(request, db)
+    auth.check_csrf(request, csrf_token)
+    user = ctx.user
+    sole_org_ids, blocker = _plan_deletion(db, user)
+    if blocker is not None:
+        return RedirectResponse(f"/dashboard?error={blocker}#account", status_code=303)
+    for org_id in sole_org_ids:
+        _delete_organization_data(request, db, org_id)
+    memberships = list(
+        db.scalars(select(Membership).where(Membership.user_id == user.id))
+    )
+    for membership in memberships:
+        if membership.org_id not in sole_org_ids:
+            _leave_shared_organization(db, user, membership.org_id)
+            db.delete(membership)
+    db.execute(delete(Identity).where(Identity.user_id == user.id))
+    db.delete(user)
+    db.commit()
+    request.session.clear()
+    return RedirectResponse("/account-deleted", status_code=303)

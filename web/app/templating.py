@@ -12,7 +12,12 @@ from app import auth
 from app.config import TEMPLATES_DIR
 
 _templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
-_PUBLIC_METADATA_PATHS = {"home": "/", "docs": "/docs"}
+_PUBLIC_METADATA_PATHS = {
+    "home": "/",
+    "docs": "/docs",
+    "privacy": "/privacy",
+    "terms": "/terms",
+}
 # Sharing services cache by URL; bump the version when the artwork changes.
 _SHARE_IMAGE = "/static/og.png?v=2"
 

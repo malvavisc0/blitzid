@@ -174,7 +174,9 @@ def _analysis_daily(
     """Per-day job outcomes; pre-collection days stay uncovered, not zero."""
     per_day: dict[date, dict[str, int]] = {}
     for row in rows:
-        counts = per_day.setdefault(row.day, {"completed": 0, "partial": 0, "failed": 0})
+        counts = per_day.setdefault(
+            row.day, {"completed": 0, "partial": 0, "failed": 0}
+        )
         counts["completed"] += row.completed
         counts["partial"] += row.partial
         counts["failed"] += row.failed
@@ -182,8 +184,8 @@ def _analysis_daily(
     for offset in range(ACTIVITY_WINDOW_DAYS):
         day = window_start + timedelta(days=offset)
         covered = collection_start is not None and day >= collection_start
-        counts = per_day.get(day) if covered else None
-        outcome = counts or {"completed": 0, "partial": 0, "failed": 0}
+        daily = per_day.get(day) if covered else None
+        outcome = daily or {"completed": 0, "partial": 0, "failed": 0}
         series.append(
             {
                 "date": day,

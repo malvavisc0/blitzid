@@ -20,6 +20,9 @@ from app.plans import PLANS, SELF_SERVE_PLANS
 GRACE_PERIOD = timedelta(days=3)
 ACTIVE_SUBSCRIPTION_STATUSES = ACTIVE_STATUSES
 CHECKOUT_BLOCKING_STATUSES = ACTIVE_STATUSES | {"past_due"}
+_CLOSED_SUBSCRIPTION_STATUSES = frozenset(
+    {"canceled", "incomplete", "incomplete_expired"}
+)
 
 
 class BillingUnavailable(RuntimeError):
@@ -242,11 +245,19 @@ class StripeBilling:
 
     @staticmethod
     def _open_subscription(customer_id: str) -> stripe.Subscription:
-        # Never guess which subscription to change if the customer has more than one.
-        subscriptions = stripe.Subscription.list(customer=customer_id, limit=2)
-        if subscriptions.has_more or len(subscriptions.data) != 1:
+        # Never guess which subscription to change if the customer has more
+        # than one open subscription. Closed leftovers (abandoned checkouts,
+        # finished subscriptions) do not count: Stripe's default list omits
+        # only canceled ones.
+        subscriptions = stripe.Subscription.list(customer=customer_id, limit=100)
+        open_subscriptions = [
+            item
+            for item in subscriptions.data
+            if item["status"] not in _CLOSED_SUBSCRIPTION_STATUSES
+        ]
+        if subscriptions.has_more or len(open_subscriptions) != 1:
             raise BillingError("Expected one open Stripe subscription")
-        return subscriptions.data[0]
+        return open_subscriptions[0]
 
     def create_cancellation(self, customer_id: str, return_url: str) -> str:
         subscription = self._open_subscription(customer_id)

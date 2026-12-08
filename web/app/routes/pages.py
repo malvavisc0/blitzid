@@ -41,18 +41,20 @@ def login(request: Request) -> Response:
 
 @router.get("/privacy", response_class=HTMLResponse)
 def privacy(request: Request) -> HTMLResponse:
-    """Privacy notice. Production keeps the placeholder until approval."""
-    if request.app.state.settings.environment == "production":
-        return render_page(request, "legal.html", "privacy", title="Privacy")
+    """Published privacy notice."""
     return render_page(request, "privacy.html", "privacy")
 
 
 @router.get("/terms", response_class=HTMLResponse)
 def terms(request: Request) -> HTMLResponse:
-    """Terms of service. Production keeps the placeholder until approval."""
-    if request.app.state.settings.environment == "production":
-        return render_page(request, "legal.html", "terms", title="Terms")
+    """Published terms of service."""
     return render_page(request, "terms.html", "terms")
+
+
+@router.get("/account-deleted", response_class=HTMLResponse)
+def account_deleted(request: Request) -> HTMLResponse:
+    """Post-deletion confirmation; holds no account data."""
+    return render_page(request, "account_deleted.html", "account-deleted")
 
 
 @router.get("/healthz")

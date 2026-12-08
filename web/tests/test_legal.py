@@ -1,4 +1,4 @@
-"""Legal pages: drafts at the canonical routes outside production."""
+"""The published privacy notice and terms of service."""
 
 from __future__ import annotations
 
@@ -19,45 +19,61 @@ def _assert_operator_identity(text: str) -> None:
     assert "Mailing address" in text
     assert "30 N Gould St Ste N" in text
     assert "Sheridan, WY 82801" in text
-    assert "hello@blitzid.io" in text
+    assert "legal@blitzid.io" in text
+    assert "hello@blitzid.io" not in text
     assert "sales@blitzid.io" not in text
 
 
-def _assert_privacy_draft_claims(text: str) -> None:
-    assert "Draft for operator and legal review" in text
-    assert "Draft note" in text
+def _assert_published(text: str) -> None:
+    """No draft scaffolding survives publication."""
+    assert "Draft note" not in text
+    assert "Draft for operator" not in text
+    assert "Not published" not in text
+    assert "(Draft)" not in text
+    assert "to be confirmed" not in text.lower()
+    assert "publication blocker" not in text.lower()
+    assert "Last updated: 8 December 2026" in text
+
+
+def _assert_privacy_claims(text: str) -> None:
+    assert "<title>Privacy Notice | BlitzID</title>" in text
     assert "740 ILCS 14" in text
     assert "Requesty" in text
     assert "up to 15 minutes" in text
     assert "self-hosted" in text.lower()
+    assert "Retention and destruction schedule" in text
+    assert "deleted after 7 days" in text
+    assert "Export data" in text
+    assert "Delete account" in text
 
 
-def _assert_terms_draft_claims(text: str) -> None:
-    assert "Draft note" in text
+def _assert_terms_claims(text: str) -> None:
+    assert "<title>Terms of Service | BlitzID</title>" in text
     assert "MIT License" in text
     assert "$5/month" in text
     assert "$19/month" in text
-    assert "automatically" in text.lower()
+    assert "automatically renew each month" in text
     assert "Wyoming" in text
     assert "genuine" in text
     assert "no service level agreement applies" in text.lower()
 
 
-def test_privacy_draft_renders_at_privacy(client: TestClient) -> None:
+def test_privacy_notice_renders_at_privacy(client: TestClient) -> None:
     response = client.get("/privacy")
     assert response.status_code == 200
     text = _flat(response.text)
     _assert_operator_identity(text)
-    _assert_privacy_draft_claims(text)
-    assert 'name="robots" content="noindex"' in response.text
+    _assert_published(text)
+    _assert_privacy_claims(text)
 
 
-def test_terms_draft_renders_at_terms(client: TestClient) -> None:
+def test_terms_of_service_renders_at_terms(client: TestClient) -> None:
     response = client.get("/terms")
     assert response.status_code == 200
     text = _flat(response.text)
     _assert_operator_identity(text)
-    _assert_terms_draft_claims(text)
+    _assert_published(text)
+    _assert_terms_claims(text)
 
 
 def test_draft_routes_removed(client: TestClient) -> None:
@@ -65,7 +81,7 @@ def test_draft_routes_removed(client: TestClient) -> None:
         assert client.get(path).status_code == 404
 
 
-def test_production_keeps_placeholder(schema_file: Path) -> None:
+def test_production_serves_the_published_notices(schema_file: Path) -> None:
     client = TestClient(
         create_app(
             Settings(
@@ -79,8 +95,10 @@ def test_production_keeps_placeholder(schema_file: Path) -> None:
             )
         )
     )
-    for path in ("/privacy", "/terms"):
+    for path, title in (("/privacy", "Privacy Notice"), ("/terms", "Terms of Service")):
         response = client.get(path)
         assert response.status_code == 200
-        assert "This page is being finalized" in response.text
-        assert "Teneq Consulting LLC" not in response.text
+        assert f"<h1>{title}</h1>" in response.text
+        assert "This page is being finalized" not in response.text
+        assert "Teneq Consulting LLC" in response.text
+        _assert_published(_flat(response.text))

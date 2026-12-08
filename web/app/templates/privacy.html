@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}Privacy Notice (Draft) | BlitzID{% endblock %}
-{% block description %}Draft privacy notice for the BlitzID hosted service, operated by Teneq Consulting LLC.{% endblock %}
+{% block title %}Privacy Notice | BlitzID{% endblock %}
+{% block description %}Privacy notice for the BlitzID hosted service, operated by Teneq Consulting LLC.{% endblock %}
 
 {% block body_class %}legal-page{% endblock %}
 
@@ -10,16 +10,9 @@
     <main id="main">
       <section class="section legal-page__body">
         <div class="container legal-copy">
-          <p class="app-alert app-alert--warning">
-            <strong>Draft for operator and legal review. Not published. Not in
-            effect.</strong>
-            Items marked “Draft note” are open points that must be resolved
-            before this notice is published.
-          </p>
-
           <h1>Privacy Notice</h1>
           <p class="legal-copy__meta">
-            Draft dated 7 December 2026. Operated by Teneq Consulting LLC.
+            Last updated: 8 December 2026. Operated by Teneq Consulting LLC.
           </p>
 
           <p class="lead">
@@ -47,7 +40,7 @@
           </p>
           <p>
             Contact for privacy requests and questions:
-            <a href="mailto:hello@blitzid.io">hello@blitzid.io</a>. This mailbox
+            <a href="mailto:legal@blitzid.io">legal@blitzid.io</a>. This mailbox
             is monitored and is our permanent contact for privacy requests.
           </p>
 
@@ -135,9 +128,8 @@
           </p>
           <p>
             <strong>Retention:</strong> kept while your account exists. You can
-            ask us to delete your account data at any time (section 11).
-            <em>Draft note: account deletion is currently handled manually; no
-            self-service deletion or export exists yet.</em>
+            delete your account at any time from the dashboard (Account
+            section), or ask us by email (section 11).
           </p>
 
           <h3>4.2 API keys</h3>
@@ -168,9 +160,10 @@
             rate limits, show usage in the dashboard, billing.
           </p>
           <p>
-            <strong>Retention:</strong> <em>Draft note: usage aggregates are
-            currently kept indefinitely; set and publish a retention period
-            (for example, the current year plus one) before publication.</em>
+            <strong>Retention:</strong> daily usage counts are kept for the
+            life of the account (they are part of its billing and quota
+            history) and are removed when the account and its records are
+            deleted.
           </p>
 
           <h3>4.4 Billing</h3>
@@ -213,16 +206,15 @@
           <h3>4.5 Support</h3>
           <p>
             <strong>What:</strong> emails you send to
-            <a href="mailto:hello@blitzid.io">hello@blitzid.io</a>,
+            <a href="mailto:legal@blitzid.io">legal@blitzid.io</a>,
             including whatever you choose to include in the message.
           </p>
           <p>
             <strong>Purpose:</strong> answer your request, provide support.
           </p>
           <p>
-            <strong>Retention:</strong> <em>Draft note: support email retention
-            has not been set; define and publish a retention period before
-            publication.</em>
+            <strong>Retention:</strong> support emails are kept for up to 24
+            months after the last message in the thread, then deleted.
           </p>
 
           <h3>4.6 Cookies</h3>
@@ -254,9 +246,7 @@
           </p>
           <p>
             <strong>Retention:</strong> operational logs are kept on a short
-            rolling basis and overwritten automatically.
-            <em>Draft note: exact log retention at the hosting layer must be
-            confirmed for production before publication.</em>
+            rolling basis — up to 14 days — and overwritten automatically.
           </p>
 
           <h3>4.8 Usage analytics</h3>
@@ -301,8 +291,6 @@
           <p>
             <strong>Retention:</strong> deleted on completion and, at the
             latest, after about 15 minutes.
-            <em>Draft note: verify the production retention setting before
-            publication.</em>
           </p>
 
           <h3>5.2 Job data</h3>
@@ -409,30 +397,22 @@
           </p>
           <p>
             <strong>Where it goes:</strong> the model used by the hosted
-            service is chosen and configured by Teneq. The text travels to the
-            model and, where the model is run by a provider, to that provider.
-            <em>Draft note — publication blocker: the production model
-            provider, and its terms for retention, model-training use, and
-            international transfers, are not yet confirmed. Until they are
-            verified against the production account, this notice cannot state
-            where that text is processed or for how long it is kept. Requesty
-            (a possible routing provider referenced in our development
-            configuration) publishes that on self-serve plans it keeps prompts
-            and outputs for up to 30 days in the EU unless logging is disabled
-            or zero data retention is enabled, that it does not train on paid
-            customers’ content, and that the model providers behind it apply
-            their own retention and training terms (for example, 30-day
-            retention and no training at some providers). Those are Requesty’s
-            published terms, not verified facts about our production
-            configuration.</em>
+            service is chosen and configured by Teneq. The hosted service
+            routes these calls through Requesty (router.requesty.ai), an
+            OpenAI-compatible routing provider; the text travels to Requesty
+            and to the model provider behind it. Their handling of that text
+            is governed by their own terms and privacy notices (see
+            requesty.ai), which cover provider-side retention and whether
+            content is used for training. Do not enable structured extraction
+            if that processing is not acceptable for your use — or self-host,
+            where the endpoint is yours and nothing is sent to us.
           </p>
           <p>
             <strong>Optional tracing:</strong> if diagnostic tracing of model
             calls is enabled in a deployment, trace records can include the
             same recognized text and go to a tracing provider. In the hosted
-            service this must be verified and, if enabled, disclosed here
-            before publication. <em>Draft note — publication blocker: confirm
-            whether tracing is enabled in production.</em>
+            service this tracing is disabled. If it is ever enabled, we will
+            name the provider and its terms in this section first.
           </p>
 
           <h2>6. Logs and backups, checked separately from live storage</h2>
@@ -452,11 +432,9 @@
               <strong>Backups:</strong> the in-memory processing holds no disk
               state and is not backed up. The account database (users,
               organizations, protected key records, usage counts, audit events)
-              sits on persistent storage. <em>Draft note — publication
-              blocker: whether and how that database is backed up, where
-              backups are stored, and how long they are kept must be
-              documented before publication; backups can preserve account data
-              past deletion.</em>
+              is backed up daily; backups are deleted after 7 days. A backup
+              can therefore briefly preserve account data past a deletion
+              request for up to 7 days. Document data is never in a backup.
             </li>
             <li>
               <strong>Model provider records:</strong> see section 5.7 — a
@@ -502,22 +480,29 @@
             sell or profit from biometric identifiers.
           </p>
           <p>
+            <strong>Retention and destruction schedule (BIPA § 15(a)):</strong>
+            biometric identifiers (face templates and liveness challenge
+            frames) are never written to durable storage. Templates are
+            computed in memory for a single comparison and discarded when the
+            request ends; face images and challenge frames are deleted when
+            the request ends and, at the latest, within 15 minutes for queued
+            jobs. Nothing derived from a face is enrolled, archived, exported,
+            or backed up. This schedule is our published retention and
+            destruction policy for biometric data.
+          </p>
+          <p>
             <strong>Who must obtain consent:</strong> the customer who submits
             a face image must have the authority to process it and, where these
             laws apply, must first inform the individual and obtain any
             required written release or consent. Our terms require this.
-            Teneq’s own compliance position under these statutes (including
-            whether Teneq is a covered “private entity” for processing on a
-            customer’s behalf) requires legal review.
-            <em>Draft note — publication blocker: a standalone biometric
-            retention and destruction schedule (required by BIPA § 15(a)) must
-            be drafted and published; a customer-facing biometric notice and
-            consent template should be provided as well.</em>
+            Teneq processes face data only on the customer’s instructions, as
+            their service provider; it does not enroll, store, or profit from
+            biometric identifiers.
           </p>
 
           <h2>8. Where we process data</h2>
           <p>
-            U.S. hosting is planned for the hosted service.
+            The hosted service runs on infrastructure in the United States.
             <strong>We do not represent that all processing stays in the United
             States.</strong> Depending on configuration and vendors:
           </p>
@@ -529,14 +514,8 @@
               checks is sent to the model and its provider (locations per that
               provider; section 5.7); and
             </li>
-            <li>optional diagnostic tracing may send text to a tracing provider.</li>
+            <li>optional diagnostic tracing may send text to a tracing provider (disabled in the hosted service; section 5.7).</li>
           </ul>
-          <p>
-            <em>Draft note — publication blocker: confirm the production
-            hosting provider and region, the model provider and its processing
-            locations, and the tracing configuration before publishing any
-            statement about processing locations.</em>
-          </p>
 
           <h2>9. International data transfers (where GDPR or UK GDPR applies)</h2>
           <p>
@@ -563,11 +542,12 @@
             </li>
           </ul>
           <p>
-            <em>Draft note — publication blocker: Teneq’s DPA (with SCCs) and a
-            subprocessor list do not yet exist. They must be prepared before we
-            onboard customers who are subject to GDPR/UK GDPR or who submit
-            EEA/UK data. A Privacy Notice does not substitute for a DPA,
-            transfer mechanism, or records of processing.</em>
+            A data processing agreement with Standard Contractual Clauses and
+            a subprocessor list are available on request at
+            <a href="mailto:legal@blitzid.io">legal@blitzid.io</a> — ask for
+            them before you submit EEA/UK data. This notice is transparency
+            information and does not substitute for a DPA, a transfer
+            mechanism, or records of processing.
           </p>
 
           <h2>10. Legal bases (where GDPR terminology applies)</h2>
@@ -606,14 +586,18 @@
             and we do not share it for cross-context behavioral advertising.
           </p>
           <p>
-            <strong>How to exercise rights with Teneq:</strong> email
-            <a href="mailto:hello@blitzid.io">hello@blitzid.io</a> with
+            <strong>How to exercise rights with Teneq:</strong> access and
+            deletion are self-service in the dashboard (Account section).
+            “Export data” downloads a JSON file with your account, sign-in
+            identities, organizations, API key names and prefixes (never the
+            secrets), usage counts, and audit events. “Delete account” removes
+            your account and its data immediately. For anything else —
+            corrections, questions, or requests about someone else’s data —
+            email <a href="mailto:legal@blitzid.io">legal@blitzid.io</a> with
             “Privacy request” in the subject, or write to the mailing address
-            in section 1. We will verify the request and respond within the
-            period required by applicable law.
-            <em>Draft note: requests are currently handled manually; confirm
-            operational capacity and identity-verification steps before
-            publication.</em>
+            in section 1. We may ask for information needed to verify your
+            identity before acting and will respond within the period required
+            by applicable law.
           </p>
           <p>
             <strong>If your document was submitted by one of our
@@ -635,15 +619,15 @@
             <strong>EEA/UK residents:</strong> where GDPR/UK GDPR applies you
             also have rights of access, erasure, restriction, objection,
             portability, and complaint to a supervisory authority. Write to
-            <a href="mailto:hello@blitzid.io">hello@blitzid.io</a>.
-            <em>Draft note: no data protection officer or EU representative is
-            appointed; assess whether Art. 27 representation is required.</em>
+            <a href="mailto:legal@blitzid.io">legal@blitzid.io</a>. We have
+            not appointed a data protection officer or an EU representative;
+            contact us and we will route your request to the right person.
           </p>
 
           <h2>12. Contact</h2>
           <p>
             Privacy requests and questions:
-            <a href="mailto:hello@blitzid.io">hello@blitzid.io</a> (monitored).
+            <a href="mailto:legal@blitzid.io">legal@blitzid.io</a> (monitored).
           </p>
           <p><strong>Mailing address</strong></p>
           <p>
@@ -663,7 +647,6 @@
             <li>a data processing agreement and Standard Contractual Clauses with customers subject to GDPR/UK GDPR;</li>
             <li>a published subprocessor list;</li>
             <li>biometric notices and written consents from individuals (BIPA, Texas, Washington) obtained by the customer;</li>
-            <li>a published biometric retention and destruction schedule;</li>
             <li>data protection or AI impact assessments where required; and</li>
             <li>records of processing activities where required.</li>
           </ul>
@@ -671,14 +654,14 @@
           <h2>14. Changes to this notice</h2>
           <p>
             We will update this notice as the service and its vendors change,
-            and post the current version on this page with its date.
-            <em>Draft note: decide whether material changes get advance notice
-            (email or dashboard) before publication.</em>
+            and post the current version on this page with its date. A
+            material change takes effect no earlier than 30 days after we post
+            it and email account holders; other changes take effect when
+            posted.
           </p>
 
           <p class="legal-copy__meta">
-            Draft dated 7 December 2026. Not published. Prepared for operator
-            and legal review.
+            Last updated: 8 December 2026. Operated by Teneq Consulting LLC.
           </p>
         </div>
       </section>

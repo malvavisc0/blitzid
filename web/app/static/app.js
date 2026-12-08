@@ -70,6 +70,12 @@ document.querySelectorAll("[data-copy]").forEach((button) => {
   button.hidden = false;
 });
 
+document.querySelectorAll("form[data-confirm]").forEach((form) => {
+  form.addEventListener("submit", (event) => {
+    if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+  });
+});
+
 const header = document.querySelector(".site-header");
 if (header) {
   const markScrolled = () => header.toggleAttribute("data-scrolled", window.scrollY > 0);

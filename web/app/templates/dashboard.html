@@ -263,7 +263,7 @@
                         <button class="button button--secondary button--small" type="submit" title="Creates a replacement key; the old key keeps working for 24 hours">Rotate</button>
                       </form>
                       {% endif %}
-                      <form method="post" action="/dashboard/keys/{{ row.key.id }}/revoke">
+                      <form method="post" action="/dashboard/keys/{{ row.key.id }}/revoke" data-confirm="Revoke this API key? Requests using it will start failing immediately, and it cannot be restored.">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                         <button class="button button--danger button--small" type="submit">Revoke</button>
                       </form>
@@ -312,7 +312,7 @@
                   <td>
                     <div class="endpoint-usage">
                       <code>{{ row.endpoint }}</code>
-                      <span class="ep-bar" aria-hidden="true" style="--w: {{ (row.requests / endpoint_usage[0].requests * 100) | round(1) }}%"></span>
+                      <span class="ep-bar" aria-hidden="true" style="--w: {{ (row.requests / (endpoint_usage[0].requests or 1) * 100) | round(1) }}%"></span>
                     </div>
                   </td>
                   <td><code class="ep-count">{{ "{:,}".format(row.requests) }}</code></td>
@@ -468,6 +468,39 @@
             Earliest data: <time datetime="{{ activity.collection_start.isoformat() }}">{{ activity.collection_start.strftime('%b %d, %Y') }}</time> (UTC).
             Counts every authenticated outcome, including limited requests. Excludes job polls and health checks.
           </p>
+          {% endif %}
+        </section>
+
+        <section class="app-panel account-panel" id="account" aria-labelledby="account-title">
+          <div class="app-panel__head">
+            <h2 id="account-title" tabindex="-1">Account</h2>
+          </div>
+          <p class="app-note">
+            Signed in as {{ user.email }}. Export everything stored about you as
+            JSON, or delete your account and its data.
+          </p>
+          <div class="row-actions app-panel__actions">
+            <a class="button button--secondary" href="/dashboard/export">Export data</a>
+            <a class="button button--danger button--danger-quiet" href="/dashboard?delete=1#delete-account">Delete account</a>
+          </div>
+          {% if confirming_account_deletion %}
+          <div class="account-delete">
+            <h3 id="delete-account" tabindex="-1">Delete your account?</h3>
+            <p class="app-note">
+              This removes your user, sign-in identities, organizations where
+              you are the only member, every API key (they stop working
+              immediately), and usage and activity history. Billing records
+              are kept where the law requires (Privacy Notice, section 4.4).
+              This cannot be undone.
+            </p>
+            <div class="row-actions">
+              <a class="button button--secondary" href="/dashboard#account">Keep my account</a>
+              <form method="post" action="/dashboard/delete">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                <button class="button button--danger-solid" type="submit" data-confirm="Delete your account and all its data? This cannot be undone.">Delete my account</button>
+              </form>
+            </div>
+          </div>
           {% endif %}
         </section>
       </div>

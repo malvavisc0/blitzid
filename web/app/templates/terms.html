@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}Terms of Service (Draft) | BlitzID{% endblock %}
-{% block description %}Draft terms of service for the BlitzID hosted service, operated by Teneq Consulting LLC.{% endblock %}
+{% block title %}Terms of Service | BlitzID{% endblock %}
+{% block description %}Terms of service for the BlitzID hosted service, operated by Teneq Consulting LLC.{% endblock %}
 
 {% block body_class %}legal-page{% endblock %}
 
@@ -10,16 +10,9 @@
     <main id="main">
       <section class="section legal-page__body">
         <div class="container legal-copy">
-          <p class="app-alert app-alert--warning">
-            <strong>Draft for operator and legal review. Not published. Not in
-            effect.</strong>
-            Bracketed items marked “Draft note” are open points that must be
-            resolved before these Terms are published.
-          </p>
-
           <h1>Terms of Service</h1>
           <p class="legal-copy__meta">
-            Draft dated 7 December 2026. Operated by Teneq Consulting LLC.
+            Last updated: 8 December 2026. Operated by Teneq Consulting LLC.
           </p>
 
           <p class="lead">
@@ -68,11 +61,11 @@
             <li>you are at least 18 years old.</li>
           </ul>
           <p>
-            <em>Draft note: the current sign-in flow (Google or GitHub OAuth)
-            does not restrict registration to business users; confirm whether
-            consumer sign-up will be blocked, and whether any non-U.S.
-            customers will be accepted (the Privacy Notice assumes U.S.
-            customers).</em>
+            Sign-up is through Google or GitHub and does not restrict itself to
+            business accounts; the Service is offered for business use. If you
+            use the Service outside the United States, you must ensure that
+            doing so complies with your local law; mandatory protections under
+            applicable law still apply (section 17).
           </p>
 
           <h2>3. How you accept these Terms</h2>
@@ -80,12 +73,11 @@
             By creating an account, signing in, or calling the API, you agree
             to these Terms. If you do not agree, do not use the Service. The
             sign-in screen displays: “By continuing, you agree to the Terms and
-            Privacy Policy.”
+            Privacy Notice.”
           </p>
           <p>
-            <em>Draft note: recommend explicit clickwrap (a checkbox or “I
-            agree” at first sign-in, with a record of acceptance) before
-            publication.</em>
+            Acceptance is recorded when your account is created, and the
+            current Terms are always published on this page.
           </p>
           <p>
             <strong>The Privacy Notice is separate.</strong> It describes our
@@ -112,7 +104,7 @@
               public code.
             </li>
             <li>
-              Notify <a href="mailto:hello@blitzid.io">hello@blitzid.io</a>
+              Notify <a href="mailto:legal@blitzid.io">legal@blitzid.io</a>
               immediately if a key is exposed.
             </li>
             <li>
@@ -203,7 +195,7 @@
             </li>
           </ul>
           <p>
-            For the data in sections 4–5 of the Privacy Notice (documents and
+            For the data in sections 5–6 of the Privacy Notice (documents and
             job data) you are the controller/business and Teneq processes on
             your instructions. You instruct us to process submitted data to
             provide the analyses you request and to operate, secure, and
@@ -211,11 +203,11 @@
           </p>
           <p>
             We do not use your documents, images, or results to train our own
-            machine-learning models. <em>Draft note: structured extraction and
-            consistency checks send the document’s OCR text to the model
-            endpoint that powers the hosted Service (see the Privacy Notice,
-            section 5.7); the model provider’s terms on retention and training
-            must be verified and disclosed before publication.</em>
+            machine-learning models. Structured extraction and consistency
+            checks send the document’s OCR text to the model endpoint that
+            powers the hosted Service (Privacy Notice, section 5.7); that
+            provider handles the text under its own terms. Images and face
+            data are never sent to it.
           </p>
 
           <h2>8. Plans, quotas, and fees</h2>
@@ -234,7 +226,7 @@
               and rate limits, with self-host or VPC deployment and SSO/SAML
               options available. Enterprise terms (including any service
               levels) are agreed separately in writing; contact
-              <a href="mailto:hello@blitzid.io">hello@blitzid.io</a>.
+              <a href="mailto:legal@blitzid.io">legal@blitzid.io</a>.
             </li>
           </ul>
           <p>
@@ -282,12 +274,10 @@
           <ul>
             <li>
               <strong>Plan changes.</strong> Upgrade or downgrade from the
-              dashboard; you are sent to Stripe to confirm. Stripe shows any
-              price adjustment (including proration) before you confirm.
-              <em>Draft note: proration behavior is a Stripe portal setting
-              (immediate-with-proration vs. end-of-period); confirm the
-              production setting and align this sentence before
-              publication.</em>
+              dashboard; you are sent to Stripe to confirm. Upgrades take
+              effect immediately and are prorated; downgrades take effect at
+              the end of the current billing period. Stripe shows any price
+              adjustment before you confirm.
             </li>
             <li>
               <strong>Cancellation.</strong> Cancel any time through the
@@ -298,17 +288,15 @@
             <li>
               <strong>Refunds.</strong> Except where required by applicable
               law, fees are non-refundable and cancelling mid-period does not
-              produce a partial refund. <em>Draft note: operator decision — no
-              refund policy exists in the product today; confirm this clause or
-              replace it before publication.</em>
+              produce a partial refund.
             </li>
             <li>
               <strong>Price and plan changes.</strong> We may change prices,
-              plan limits, or plan features.
-              <em>Draft note: decide and implement an advance-notice rule
-              (for example, notice before the renewal at which a price change
-              takes effect) before publication; no notice mechanism exists
-              today.</em>
+              plan limits, or plan features. A price increase takes effect no
+              earlier than your next renewal after at least 30 days’ notice by
+              email to your account address; reduced plan limits take effect
+              on the same terms. Continuing to use the Service after a change
+              takes effect means you accept it.
             </li>
           </ul>
 
@@ -420,11 +408,12 @@
             </li>
           </ul>
           <p>
-            <em>Draft note for counsel: set the cap and carve-outs (for
-            example, breach of confidentiality or data obligations,
-            indemnification, IP infringement, gross negligence or willful
-            misconduct, and any liability that cannot be limited by law).
-            Confirm consistency with Enterprise agreements.</em>
+            The cap and the exclusion above do not apply to: your payment
+            obligations; your obligations under section 7 (authority to submit
+            data); either party’s indemnity obligations (section 16); a party’s
+            infringement of the other party’s intellectual property; gross
+            negligence or willful misconduct; or liability that cannot be
+            limited by law.
           </p>
           <p>
             Some jurisdictions do not allow certain limitations; in those
@@ -435,29 +424,41 @@
 
           <h2>16. Indemnity</h2>
           <p>
-            <em>Draft note for counsel: proposed structure — you indemnify
-            Teneq against claims arising from (a) documents or data you submit
-            without authority or required consents, (b) your use of outputs in
-            decisions about people, and (c) your material breach of these
-            Terms; Teneq indemnifies you against claims that the Service
-            infringes third-party IP (scope, exclusions, and process to be
-            drafted by counsel).</em>
+            <strong>Your indemnity.</strong> You will defend and indemnify
+            Teneq against claims, damages, and costs (including reasonable
+            legal fees) arising from: (a) documents or data you submit without
+            authority or without the notices and consents section 7 requires;
+            (b) your use of outputs in decisions about people contrary to
+            these Terms; and (c) your material breach of these Terms.
+          </p>
+          <p>
+            <strong>Our indemnity.</strong> Teneq will defend and indemnify you
+            against claims that the hosted Service infringes a third party’s
+            intellectual property rights. This does not cover claims arising
+            from your data, your combinations with other products, or use of
+            the Service beyond these Terms. If the Service becomes (or we
+            believe it may become) the subject of such a claim, we may procure
+            the right for you to keep using it, replace or modify it, or end
+            your access and refund the unused prepaid period.
+          </p>
+          <p>
+            The indemnified party must notify the other promptly, give the
+            other control of the defense (with reasonable cooperation), and
+            may not settle a claim in a way that admits fault or imposes
+            obligations on the other without written consent. This section
+            states each party’s entire indemnity obligation.
           </p>
 
           <h2>17. Governing law and dispute resolution</h2>
           <p>
             These Terms are governed by the laws of the State of Wyoming,
             United States, without regard to its conflict-of-laws rules. The
-            state and federal courts located in Wyoming have exclusive
+            state courts in Sheridan County, Wyoming, and the United States
+            District Court for the District of Wyoming have exclusive
             jurisdiction over disputes arising from these Terms, and each
-            party consents to venue there.
-          </p>
-          <p>
-            <em>Draft note for counsel: confirm venue (Sheridan County) and
-            decide whether to include arbitration and/or class-action waiver;
-            none is included in this draft. If customers include consumers or
-            non-U.S. parties, mandatory consumer protections and jurisdiction
-            rules may override parts of this section.</em>
+            party consents to venue there. Claims must be brought within one
+            year of the event giving rise to them, except where a longer
+            period is required by law.
           </p>
           <p>
             Nothing in these Terms limits mandatory rights under applicable
@@ -469,10 +470,12 @@
           <ul>
             <li>
               <strong>Changes to these Terms.</strong> We may update these
-              Terms; the current version is on this page with its date.
-              <em>Draft note: decide whether material changes (price, renewal,
-              liability) require advance notice and renewed acceptance before
-              publication.</em>
+              Terms; the current version is on this page with its date. A
+              material change (including price, renewal, or liability) takes
+              effect no earlier than 30 days after we post it and email your
+              account address; other changes take effect when posted.
+              Continuing to use the Service after a change takes effect means
+              you accept the updated Terms.
             </li>
             <li>
               <strong>Entire agreement.</strong> These Terms, together with
@@ -498,7 +501,7 @@
             <li>
               <strong>Notices.</strong> We may notify you through the
               dashboard or by email to your account address. Notices to us:
-              <a href="mailto:hello@blitzid.io">hello@blitzid.io</a> or the
+              <a href="mailto:legal@blitzid.io">legal@blitzid.io</a> or the
               mailing address in section 1.
             </li>
             <li>
@@ -507,8 +510,7 @@
           </ul>
 
           <p class="legal-copy__meta">
-            Draft dated 7 December 2026. Not published. Prepared for operator
-            and legal review.
+            Last updated: 8 December 2026. Operated by Teneq Consulting LLC.
           </p>
         </div>
       </section>

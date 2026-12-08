@@ -51,6 +51,9 @@ def _assert_landing_footer(text: str) -> None:
     assert "mailto:" not in footer
     assert 'href="/docs">Docs</a>' in footer
     assert 'href="/#pricing">Pricing</a>' in footer
+    assert 'href="https://github.com/malvavisc0/blitzid"' in footer
+    assert '<svg viewBox="0 0 16 16"' in footer
+    assert "Changelog" not in footer
 
 
 def test_landing_renders(client: TestClient) -> None:
@@ -122,6 +125,18 @@ def _assert_share_images(head: str, title: str, description: str) -> None:
             "Get started with the BlitzID API. See authentication, request examples, "
             "error responses, and the interactive OpenAPI reference.",
         ),
+        (
+            "/privacy",
+            "Privacy Notice | BlitzID",
+            "Privacy notice for the BlitzID hosted service, "
+            "operated by Teneq Consulting LLC.",
+        ),
+        (
+            "/terms",
+            "Terms of Service | BlitzID",
+            "Terms of service for the BlitzID hosted service, "
+            "operated by Teneq Consulting LLC.",
+        ),
     ],
 )
 def test_public_share_metadata(
@@ -177,7 +192,7 @@ def test_login_preview(client: TestClient) -> None:
     _assert_login_body(text)
 
 
-@pytest.mark.parametrize("path", ["/login", "/privacy", "/terms", "/missing"])
+@pytest.mark.parametrize("path", ["/login", "/account-deleted", "/missing"])
 def test_unindexed_pages_omit_share_metadata(client: TestClient, path: str) -> None:
     head = client.get(path).text.split("</head>", 1)[0]
     assert '<meta name="robots" content="noindex" />' in head
@@ -212,6 +227,13 @@ def test_legal_pages_render(client: TestClient) -> None:
         assert f"<h1>{title}</h1>" in response.text
 
 
+def test_account_deleted_page_renders(client: TestClient) -> None:
+    response = client.get("/account-deleted")
+    assert response.status_code == 200
+    assert "<h1>Account deleted</h1>" in response.text
+    assert 'href="/login">Create a new account</a>' in response.text
+
+
 def test_openapi_schema_is_served(client: TestClient) -> None:
     response = client.get("/openapi.json")
     assert response.status_code == 200
@@ -244,6 +266,18 @@ def test_unknown_path_gets_the_branded_404(client: TestClient) -> None:
     assert 'href="/docs"' in response.text
 
 
+def test_server_errors_get_the_branded_500(client: TestClient) -> None:
+    @client.app.get("/boom", include_in_schema=False)
+    def boom() -> None:
+        raise RuntimeError("boom")
+
+    response = TestClient(client.app, raise_server_exceptions=False).get("/boom")
+    assert response.status_code == 500
+    assert "Something went wrong" in response.text
+    assert "Try again in a moment" in response.text
+    assert 'href="/docs"' in response.text
+
+
 def test_security_headers(client: TestClient) -> None:
     response = client.get("/")
     assert response.headers["x-content-type-options"] == "nosniff"
@@ -262,8 +296,7 @@ def _assert_signed_out_header(header: str) -> None:
     assert 'href="/docs"' not in header
     assert 'href="/#pricing">Pricing</a>' in header
     assert 'href="/#faq">FAQs</a>' in header
-    assert 'href="https://github.com/malvavisc0/blitzid"' in header
-    assert "<span>GitHub</span>" in header
+    assert 'href="https://github.com/malvavisc0/blitzid"' not in header
     assert 'href="/login">Sign in</a>' in header
     assert 'href="/dashboard"' not in header
     assert "csrf_token" not in header

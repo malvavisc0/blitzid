@@ -60,6 +60,7 @@ results/*
 data/*
 
 # Website local state and generated assets (also excluded from sdists)
+/web.db
 web/web.db
 web/ci.db
 web/app/static/openapi.json

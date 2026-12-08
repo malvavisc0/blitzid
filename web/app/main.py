@@ -139,6 +139,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=404,
         )
 
+    @app.exception_handler(Exception)
+    async def _server_error(request: Request, exc: Exception) -> HTMLResponse:
+        return render_page(
+            request,
+            "error.html",
+            "500",
+            status=500,
+            message="Something went wrong",
+            lead="The request failed on our side. Try again in a moment.",
+            status_code=500,
+        )
+
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app
 

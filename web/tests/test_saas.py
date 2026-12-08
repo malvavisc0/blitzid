@@ -28,6 +28,7 @@ from app.billing import (
 )
 from app.cache import KeyCache
 from app.config import Settings
+from app.keys import generate_api_key
 from app.main import create_app
 from app.models import (
     AnalysisOutcomeDaily,
@@ -270,8 +271,7 @@ def test_signed_in_header_tracks_the_current_page(client: TestClient) -> None:
         if path == "/dashboard":
             _assert_dashboard_header(header, response.text)
         else:
-            assert github_link in header
-            assert "<span>GitHub</span>" in header
+            assert github_link not in header
 
 
 def test_docs_page_skips_the_app_chrome(client: TestClient) -> None:
@@ -585,8 +585,206 @@ def test_rotate_and_revoke(app: Any, client: TestClient) -> None:
         follow_redirects=False,
     )
     assert revoked.status_code == 303
+    assert revoked.headers["location"] == "/dashboard?notice=key-revoked"
     _assert_key_revoked(app, new_id)
+    assert "API key revoked." in client.get(revoked.headers["location"]).text
     assert "Revoked" in client.get("/dashboard").text
+
+
+def test_rotating_an_inactive_key_is_rejected(app: Any, client: TestClient) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    token = _csrf(client)
+    client.post("/dashboard/keys", data={"name": "Prod", "csrf_token": token})
+    keys = client.get("/dashboard").text
+    key_id = re.search(r'action="/dashboard/keys/([0-9a-f-]+)/revoke"', keys)
+    assert key_id is not None
+    revoked = client.post(
+        f"/dashboard/keys/{key_id.group(1)}/revoke",
+        data={"csrf_token": token},
+        follow_redirects=False,
+    )
+    assert revoked.status_code == 303
+    response = client.post(
+        f"/dashboard/keys/{key_id.group(1)}/rotate",
+        data={"csrf_token": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/dashboard?error=inactive"
+    with app.state.db.session_factory() as db:
+        active = [key for key in db.scalars(select(ApiKey)) if key.revoked_at is None]
+        assert active == []
+
+
+def test_account_export_downloads_everything_but_secrets(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    token = _csrf(client)
+    client.post("/dashboard/keys", data={"name": "Prod", "csrf_token": token})
+    response = client.get("/dashboard/export")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    assert (
+        'attachment; filename="blitzid-account-export.json"'
+        in (response.headers["content-disposition"])
+    )
+    payload = response.json()
+    assert payload["format"] == "blitzid-account-export"
+    assert payload["user"]["email"] == "dev@example.com"
+    assert payload["identities"][0]["provider"] == "google"
+    assert payload["organizations"][0]["plan"] == "starter"
+    assert any(key["name"] == "Prod" for key in payload["api_keys"])
+    assert "secret_hash" not in response.text
+    assert KEY_RE.search(response.text) is None
+
+
+def test_delete_account_flow(app: Any, client: TestClient) -> None:
+    _login(client)
+    token = _csrf(client)
+    confirm = client.get("/dashboard", params={"delete": "1"})
+    assert 'id="delete-account"' in confirm.text
+    assert 'action="/dashboard/delete"' in confirm.text
+    assert "This cannot be undone." in confirm.text
+    response = client.post(
+        "/dashboard/delete", data={"csrf_token": token}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/account-deleted"
+    done = client.get("/account-deleted")
+    assert done.status_code == 200
+    assert "<h1>Account deleted</h1>" in done.text
+    with app.state.db.session_factory() as db:
+        assert db.scalars(select(User)).first() is None
+        assert db.scalars(select(Identity)).first() is None
+        assert db.scalars(select(Membership)).first() is None
+        assert db.scalars(select(Organization)).first() is None
+    redirect = client.get("/dashboard", follow_redirects=False)
+    assert redirect.status_code == 303
+    assert redirect.headers["location"] == "/login"
+
+
+def test_delete_account_is_blocked_by_an_active_plan(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    token = _csrf(client)
+    response = client.post(
+        "/dashboard/delete", data={"csrf_token": token}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/dashboard?error=delete-billing#account"
+    warning = client.get("/dashboard", params={"error": "delete-billing"})
+    assert "Cancel your plan before deleting your account" in warning.text
+    assert client.get("/dashboard").status_code == 200
+
+
+def test_delete_account_is_allowed_when_the_plan_is_already_ending(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="starter")
+    with app.state.db.session_factory() as db:
+        org = db.scalars(select(Organization)).first()
+        assert org is not None
+        org.cancel_at = utcnow() + timedelta(days=10)
+        db.commit()
+    token = _csrf(client)
+    response = client.post(
+        "/dashboard/delete", data={"csrf_token": token}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/account-deleted"
+
+
+def test_delete_account_is_blocked_by_other_members(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    with app.state.db.session_factory() as db:
+        org = db.scalars(select(Organization)).first()
+        assert org is not None
+        teammate = User(email="teammate@example.com")
+        db.add(teammate)
+        db.flush()
+        db.add(Membership(org_id=org.id, user_id=teammate.id, role="member"))
+        db.commit()
+    token = _csrf(client)
+    response = client.post(
+        "/dashboard/delete", data={"csrf_token": token}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/dashboard?error=delete-members#account"
+    warning = client.get("/dashboard", params={"error": "delete-members"})
+    assert "only owner of an organization with other members" in warning.text
+    assert client.get("/dashboard").status_code == 200
+
+
+def test_delete_account_leaves_shared_organizations(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    with app.state.db.session_factory() as db:
+        org = db.scalars(select(Organization)).first()
+        assert org is not None
+        org_id = org.id
+        teammate = User(email="teammate@example.com")
+        db.add(teammate)
+        db.flush()
+        teammate_id = teammate.id
+        db.add(Membership(org_id=org.id, user_id=teammate.id, role="owner"))
+        db.commit()
+    token = _csrf(client)
+    response = client.post(
+        "/dashboard/delete", data={"csrf_token": token}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    with app.state.db.session_factory() as db:
+        assert db.scalar(select(User).where(User.email == "dev@example.com")) is None
+        assert db.get(Organization, org_id) is not None
+        remaining = list(db.scalars(select(Membership)))
+        assert len(remaining) == 1
+        assert remaining[0].user_id == teammate_id
+
+
+def test_delete_account_keeps_shared_organization_keys(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    with app.state.db.session_factory() as db:
+        dev = db.scalar(select(User).where(User.email == "dev@example.com"))
+        assert dev is not None
+        shared = Organization(name="Shared Co")
+        teammate = User(email="teammate@example.com")
+        db.add_all([shared, teammate])
+        db.flush()
+        db.add(Membership(org_id=shared.id, user_id=dev.id, role="owner"))
+        db.add(Membership(org_id=shared.id, user_id=teammate.id, role="owner"))
+        generated = generate_api_key()
+        db.add(
+            ApiKey(
+                org_id=shared.id,
+                name="Shared key",
+                prefix=generated.prefix,
+                secret_hash=generated.secret_hash,
+                created_by=dev.id,
+            )
+        )
+        db.commit()
+        shared_id = shared.id
+        teammate_id = teammate.id
+    token = _csrf(client)
+    response = client.post(
+        "/dashboard/delete", data={"csrf_token": token}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    with app.state.db.session_factory() as db:
+        key = db.scalar(select(ApiKey).where(ApiKey.org_id == shared_id))
+        assert key is not None
+        assert key.created_by == teammate_id
 
 
 def test_missing_csrf_is_rejected(app: Any, client: TestClient) -> None:
@@ -788,7 +986,7 @@ def test_stripe_cancellation_targets_one_existing_subscription(
         billing.create_cancellation("cus_test", return_url)
         == portal.return_value["url"]
     )
-    list_subscriptions.assert_called_once_with(customer="cus_test", limit=2)
+    list_subscriptions.assert_called_once_with(customer="cus_test", limit=100)
     portal.assert_called_once_with(
         customer="cus_test",
         return_url=return_url,
@@ -805,6 +1003,29 @@ def test_stripe_cancellation_targets_one_existing_subscription(
     with pytest.raises(BillingError, match="Expected one open Stripe subscription"):
         billing.create_cancellation("cus_test", return_url)
     assert portal.call_count == 1
+
+
+def test_stripe_cancellation_ignores_closed_subscription_leftovers(
+    app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    open_subscription = {"id": "sub_live", "status": "active"}
+    leftover = {"id": "sub_old", "status": "incomplete_expired"}
+    subscriptions = SimpleNamespace(data=[open_subscription, leftover], has_more=False)
+    list_subscriptions = Mock(return_value=subscriptions)
+    portal = Mock(return_value={"url": "https://portal.test/confirm-cancellation"})
+    monkeypatch.setattr(stripe, "api_key", None)
+    monkeypatch.setattr(stripe.Subscription, "list", list_subscriptions)
+    monkeypatch.setattr(stripe.billing_portal.Session, "create", portal)
+    billing = StripeBilling(
+        replace(app.state.settings, stripe_secret_key="sk_test_fake")
+    )
+
+    assert (
+        billing.create_cancellation("cus_test", "https://blitzid.io/dashboard")
+        == portal.return_value["url"]
+    )
+    flow = portal.call_args.kwargs["flow_data"]["subscription_cancel"]
+    assert flow["subscription"] == "sub_live"
 
 
 def test_stripe_plan_change_confirms_a_matching_subscription_item(
@@ -832,7 +1053,7 @@ def test_stripe_plan_change_confirms_a_matching_subscription_item(
     assert billing.create_plan_change(
         "cus_test", "starter", "pro", "https://app.test"
     ) == ("https://portal.test/confirm-plan")
-    list_subscriptions.assert_called_once_with(customer="cus_test", limit=2)
+    list_subscriptions.assert_called_once_with(customer="cus_test", limit=100)
     portal.assert_called_once_with(
         customer="cus_test",
         return_url="https://app.test",

@@ -13,8 +13,7 @@
           <p class="error-hero__code">{{ status }}</p>
           <h1>{{ message }}</h1>
           <p class="lead">
-            The page moved, never existed, or the link is out of date. The API
-            is still one request away.
+            {{ lead | default("The page moved, never existed, or the link is out of date. The API is still one request away.") }}
           </p>
           <div class="actions">
             <a class="button button--primary" href="/">Back to the site</a>

@@ -299,13 +299,13 @@ a:hover {
   text-underline-offset: 6px;
 }
 
-.nav-github {
+.link-icon {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-.nav-github svg {
+.link-icon svg {
   width: 16px;
   height: 16px;
   flex: none;
@@ -1534,6 +1534,13 @@ a:hover {
   overflow-wrap: anywhere;
 }
 
+/* Kicker over the title, for headings without an avatar row. */
+.app-heading--stack {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+
 .app-overview {
   display: grid;
   gap: var(--sp-2);
@@ -1646,7 +1653,8 @@ a:hover {
   padding-top: var(--sp-3);
 }
 
-.preview-cancellation {
+.preview-cancellation,
+.account-delete {
   margin-top: var(--sp-2);
   padding: var(--sp-2);
   border: 1px solid color-mix(in srgb, var(--danger) 20%, var(--border));
@@ -1654,14 +1662,16 @@ a:hover {
   background: var(--danger-soft);
 }
 
-.preview-cancellation h3 {
+.preview-cancellation h3,
+.account-delete h3 {
   width: fit-content;
   margin: 0;
   color: var(--danger);
   font-size: var(--fs-sm);
 }
 
-.preview-cancellation .row-actions {
+.preview-cancellation .row-actions,
+.account-delete .row-actions {
   margin-top: var(--sp-2);
 }
 
@@ -2647,17 +2657,13 @@ body.login-page {
 }
 
 .legal-page__body {
-  padding: var(--sp-8) 0 var(--sp-9);
-}
-
-.legal-copy {
-  max-width: 720px;
+  padding: var(--sp-8) 0;
 }
 
 .legal-copy h1 {
   margin: 0;
   font-family: var(--font-body);
-  font-size: clamp(2.2rem, 3.8vw, 3.1rem);
+  font-size: var(--fs-h2);
   font-weight: 700;
   letter-spacing: -0.025em;
 }
@@ -2677,10 +2683,25 @@ body.login-page {
   letter-spacing: -0.015em;
 }
 
-.legal-copy > p,
+.legal-copy h3 {
+  margin: var(--sp-3) 0 var(--sp-1);
+  font-family: var(--font-body);
+  font-size: var(--fs-h3);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+/* Alerts keep their tone; muted body text would wash them out. */
+.legal-copy > p:not(.app-alert),
 .legal-copy li {
   color: var(--muted);
   line-height: 1.75;
+}
+
+/* Bold labels ("What:", "Retention:") carry structure, so they get ink. */
+.legal-copy > p:not(.app-alert) strong,
+.legal-copy li strong {
+  color: var(--ink);
 }
 
 .legal-copy a {
@@ -2812,16 +2833,6 @@ body.login-page {
     gap: 4px 14px;
   }
 
-  /* Icon only, so the header stays one row on phones; screen readers keep the name. */
-  .nav-github span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-
   .nav-actions .button--primary {
     padding-inline: 12px;
   }
@@ -2872,11 +2883,13 @@ body.login-page {
     gap: var(--sp-1);
   }
 
-  .preview-cancellation .row-actions {
+  .preview-cancellation .row-actions,
+  .account-delete .row-actions {
     display: grid;
   }
 
-  .preview-cancellation .button {
+  .preview-cancellation .button,
+  .account-delete .button {
     width: 100%;
   }
 
@@ -2894,6 +2907,13 @@ body.login-page {
 @media (max-width: 359px) {
   .nav-faq {
     display: none;
+  }
+}
+
+/* Row actions stay tappable on touch screens. */
+@media (pointer: coarse) {
+  .app-table .button--small {
+    min-height: 44px;
   }
 }
 
@@ -2998,6 +3018,10 @@ body.login-page {
 @media (prefers-reduced-motion: no-preference) {
   .demo {
     animation: rise-in 640ms var(--ease-out-expo) 280ms both;
+  }
+
+  .login-panel {
+    animation: rise-in 560ms var(--ease-out-expo) 80ms both;
   }
 
   .key-value {

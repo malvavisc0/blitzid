@@ -57,7 +57,10 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-blitzid}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify Environment}@postgres:5432/${POSTGRES_DB:-blitzid}
       SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in Coolify Environment (openssl rand -hex 32)}
       APP_BASE_URL: ${APP_BASE_URL:?Set APP_BASE_URL in Coolify Environment (e.g. https://blitzid.io)}
-      BLITZID_WEB_VERSION: ${BLITZID_WEB_VERSION:-${BLITZID_IMAGE_TAG:-0.0.0}}
+      # Version and build revision are baked into the image at release
+      # time (BLITZID_WEB_VERSION / BLITZID_BUILD_REVISION). Do not
+      # re-export them here: an empty Coolify default would overwrite
+      # the baked values at runtime.
       REDIS_URL: redis://redis:6379/0
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
@@ -125,7 +128,6 @@ services:
       # Hosted deployment: site keys are enforced against the shared
       # Postgres. Set 0 only for an intentionally open API.
       BLITZID_API_AUTH_REQUIRED: ${BLITZID_API_AUTH_REQUIRED:-1}
-      BLITZID_BUILD_REVISION: ${BLITZID_BUILD_REVISION:-}
     mem_limit: 8g
     logging:
       options:

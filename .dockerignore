@@ -15,6 +15,8 @@ web/.mypy_cache
 web/.ruff_cache
 web/ci.db
 web/web.db
+web.db
+ci.db
 .coverage
 .mypy_cache
 .pytest_cache

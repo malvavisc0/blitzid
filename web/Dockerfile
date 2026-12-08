@@ -11,7 +11,7 @@ COPY LICENSES/ LICENSES/
 COPY src/ src/
 COPY scripts/export_openapi.py scripts/export_openapi.py
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --extra api
+    uv sync --frozen --extra api --no-dev
 RUN uv run --no-sync python scripts/export_openapi.py /openapi.json
 
 # ── Runtime: web dependencies, templates, and static assets ──────────

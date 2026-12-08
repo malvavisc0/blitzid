@@ -1,7 +1,11 @@
+# syntax=docker/dockerfile:1.7
+
 # ── Builder: install deps and bake model weights ──────────────
 FROM python:3.12-slim AS builder
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/
 WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
 COPY README.md LICENSE THIRD_PARTY_NOTICES.md pyproject.toml uv.lock ./
 COPY LICENSES/ LICENSES/
 COPY src/ src/
@@ -10,10 +14,17 @@ COPY scripts/ scripts/
 # detection/verification, OCR, MRZ, barcode reading, and LLM-backed
 # structured extraction in the core, plus the bundled scripts (scripts).
 # Only the API extra and dev toolchain are outside the core.
-RUN uv sync --frozen --extra api --extra scripts
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --extra api --extra scripts
 # Bake every engine's weights (YuNet, SFace, FairFace, MiniFASNet,
-# DocAligner, RapidOCR) so cold start needs no downloads.
-RUN uv run --no-sync python scripts/download_models.py --models-dir /models
+# DocAligner, RapidOCR) so cold start needs no downloads. The weights
+# land in a cache mount first: they change only when a pinned model
+# changes, so code edits above never re-download them; the copy freezes
+# them into the layer that /models is built from.
+RUN --mount=type=cache,target=/root/.cache/blitzid-models \
+    uv run --no-sync python scripts/download_models.py \
+        --models-dir /root/.cache/blitzid-models \
+    && cp -a /root/.cache/blitzid-models /models
 
 # ── Runtime: venv + baked weights, non-root ─────────────────────
 FROM python:3.12-slim

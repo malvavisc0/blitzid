@@ -105,6 +105,10 @@ def _as_utc(value: Any) -> datetime | None:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
+#: Mirrors ``web/app/entitlement.py`` — kept in sync by the contract test.
+_RENEWAL_BUFFER = timedelta(hours=1)
+
+
 def _entitled(record: dict[str, Any], now: datetime) -> bool:
     if record.get("plan") not in PLAN_LIMITS:
         return False
@@ -112,10 +116,13 @@ def _entitled(record: dict[str, Any], now: datetime) -> bool:
     if cancel_at is not None and cancel_at <= now:
         return False
     status = record.get("subscription_status")
-    if status in {"active", "trialing"}:
+    if status not in {"active", "trialing"}:
+        grace = _as_utc(record.get("grace_until"))
+        return status == "past_due" and grace is not None and grace > now
+    period_end = _as_utc(record.get("current_period_end"))
+    if period_end is None:
         return True
-    grace = _as_utc(record.get("grace_until"))
-    return status == "past_due" and grace is not None and grace > now
+    return now <= period_end + _RENEWAL_BUFFER
 
 
 class PostgresApiAuth:

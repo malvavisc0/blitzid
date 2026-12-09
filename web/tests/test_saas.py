@@ -399,6 +399,37 @@ def test_canceled_plan_shows_keys_suspended_until_resubscribe(
     assert "Create key" in dashboard.text
 
 
+def test_lapsed_billing_period_suspends_access_until_renewal(
+    app: Any, client: TestClient
+) -> None:
+    _login(client)
+    _activate(app, plan="pro")
+    with app.state.db.session_factory() as db:
+        org = db.scalars(select(Organization)).first()
+        assert org is not None
+        org.current_period_end = utcnow() - timedelta(days=2)
+        db.commit()
+
+    token = _csrf(client)
+    response = client.post(
+        "/dashboard/keys",
+        data={"name": "Prod", "csrf_token": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/dashboard?error=plan"
+    dashboard = client.get("/dashboard")
+    assert "Create key" not in dashboard.text
+    assert "An active plan is required to create API keys." in dashboard.text
+
+    with app.state.db.session_factory() as db:
+        org = db.scalars(select(Organization)).first()
+        assert org is not None
+        org.current_period_end = utcnow() + timedelta(minutes=30)
+        db.commit()
+    assert "Create key" in client.get("/dashboard").text
+
+
 def _assert_noindex_head(text: str) -> None:
     head = text.split("</head>", 1)[0]
     assert '<meta name="robots" content="noindex" />' in head

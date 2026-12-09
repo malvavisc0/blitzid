@@ -241,6 +241,31 @@ def test_cached_entitlement_ends_at_scheduled_cancellation() -> None:
     assert not _entitled(record, end)
 
 
+def test_entitlement_survives_only_the_renewal_buffer() -> None:
+    end = datetime(2027, 1, 1, tzinfo=UTC)
+    record = {
+        "plan": "starter",
+        "subscription_status": "active",
+        "current_period_end": end,
+    }
+    assert _entitled(record, end - timedelta(seconds=1))
+    assert _entitled(record, end)
+    assert _entitled(record, end + timedelta(minutes=30))
+    assert not _entitled(record, end + timedelta(hours=1, seconds=1))
+
+
+def test_unknown_period_end_leaves_the_status_in_charge() -> None:
+    active = {"plan": "starter", "subscription_status": "active"}
+    assert _entitled(active, datetime(2027, 1, 1, tzinfo=UTC))
+    lapsed = {
+        "plan": "starter",
+        "subscription_status": "past_due",
+        "grace_until": datetime(2027, 1, 2, tzinfo=UTC).isoformat(),
+    }
+    assert _entitled(lapsed, datetime(2027, 1, 1, tzinfo=UTC))
+    assert not _entitled(lapsed, datetime(2027, 1, 3, tzinfo=UTC))
+
+
 def _load_web_plans() -> ModuleType:
     path = Path(__file__).resolve().parents[1] / "web" / "app" / "plans.py"
     spec = importlib.util.spec_from_file_location("web_plans", path)
@@ -297,7 +322,8 @@ def test_web_cache_invalidates_api_key_cache_entries() -> None:
 
 
 def test_web_entitlement_matches_api_enforcement() -> None:
-    """The dashboard and API must agree on status, grace, and cancellation."""
+    """The dashboard and API must agree on status, grace, cancellation,
+    and billing-period expiry."""
     web = _load_web_entitlement()
     now = datetime(2027, 1, 1, tzinfo=UTC)
     for status in (
@@ -310,15 +336,27 @@ def test_web_entitlement_matches_api_enforcement() -> None:
     ):
         for cancel_at in (None, now - timedelta(days=1), now + timedelta(days=1)):
             for grace in (None, now - timedelta(days=1), now + timedelta(days=1)):
-                record = {
-                    "plan": "starter",
-                    "subscription_status": status,
-                    "cancel_at": cancel_at.isoformat() if cancel_at else None,
-                    "grace_until": grace.isoformat() if grace else None,
-                }
-                assert _entitled(record, now) == web.entitled(
-                    status, cancel_at, grace, now
-                ), (status, cancel_at, grace)
+                # Includes the exact buffer boundary, so a drifted value
+                # in either mirror diverges here.
+                for period_end in (
+                    None,
+                    now - timedelta(days=1),
+                    now - timedelta(hours=1),
+                    now + timedelta(minutes=30),
+                    now + timedelta(days=1),
+                ):
+                    record = {
+                        "plan": "starter",
+                        "subscription_status": status,
+                        "cancel_at": cancel_at.isoformat() if cancel_at else None,
+                        "grace_until": grace.isoformat() if grace else None,
+                        "current_period_end": period_end.isoformat()
+                        if period_end
+                        else None,
+                    }
+                    assert _entitled(record, now) == web.entitled(
+                        status, cancel_at, grace, period_end, now
+                    ), (status, cancel_at, grace, period_end)
 
 
 def test_quota_rehydrates_from_persistent_usage(

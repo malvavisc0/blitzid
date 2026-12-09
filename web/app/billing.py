@@ -58,6 +58,7 @@ def is_entitled(org: Organization, now: datetime | None = None) -> bool:
         org.subscription_status,
         aware_utc(org.cancel_at),
         aware_utc(org.grace_until),
+        aware_utc(org.current_period_end),
         now,
     )
 

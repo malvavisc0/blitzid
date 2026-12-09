@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Active and trialing subscriptions fail closed one hour after their
+  last Stripe-reported billing period ends: a lost or unprocessed
+  renewal event can no longer keep API access and key creation open on
+  a subscription that never renewed. The one-hour buffer absorbs
+  normal in-flight event delivery at the period boundary, and the
+  dashboard and API enforce the same rule (contract-tested). An
+  unknown period end still leaves the status and grace rules in charge.
+
 ## [0.5.1] - 2026-12-09
 
 ### Added

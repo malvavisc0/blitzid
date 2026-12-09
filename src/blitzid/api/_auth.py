@@ -32,9 +32,10 @@ _LOG = logging.getLogger(__name__)
 
 _KEY_PREFIX = "blz_live_"
 
-#: Unknown-key cache TTL and the global cap on cache-miss database lookups.
+#: Unknown-key cache TTL and the default cap on cache-miss database
+#: lookups (overridable via ``BLITZID_API_AUTH_LOOKUP_LIMIT_PER_MINUTE``).
 _MISS_CACHE_SECONDS = 30
-_LOOKUP_LIMIT_PER_MINUTE = 1200
+_DEFAULT_LOOKUP_LIMIT_PER_MINUTE = 1200
 
 #: Monthly request quota and per-minute rate limit per plan (``None`` =
 #: unlimited). Enforced here; mirrored for display by the web dashboard.
@@ -126,11 +127,30 @@ def _entitled(record: dict[str, Any], now: datetime) -> bool:
 
 
 class PostgresApiAuth:
-    """Postgres lookup + Redis cache + rate/quota enforcement."""
+    """Postgres lookup + Redis cache + rate/quota enforcement.
 
-    def __init__(self, database_url: str, redis_url: str) -> None:
-        psycopg_rows = importlib.import_module("psycopg.rows")
-        psycopg_pool = importlib.import_module("psycopg_pool")
+    Args:
+        database_url: Postgres DSN of the key store.
+        redis_url: Redis used for caching and limit counters.
+        lookup_limit_per_minute: Cap on cache-miss key lookups per
+            minute, shared across all tenants (the Postgres-protection
+            dial; raise it when legitimate tenant misses outgrow it).
+    """
+
+    def __init__(
+        self,
+        database_url: str,
+        redis_url: str,
+        lookup_limit_per_minute: int = _DEFAULT_LOOKUP_LIMIT_PER_MINUTE,
+    ) -> None:
+        try:
+            psycopg_rows = importlib.import_module("psycopg.rows")
+            psycopg_pool = importlib.import_module("psycopg_pool")
+        except ImportError as e:
+            raise BlitzIDError(
+                "hosted API auth requires psycopg[binary] and psycopg-pool; "
+                "install the blitzid `api` extra"
+            ) from e
         self._dict_row = psycopg_rows.dict_row
         self._pool = psycopg_pool.ConnectionPool(
             database_url, min_size=1, max_size=4, timeout=2, open=False
@@ -142,6 +162,7 @@ class PostgresApiAuth:
             socket_timeout=2,
             socket_connect_timeout=2,
         )
+        self._lookup_limit_per_minute = lookup_limit_per_minute
 
     def close(self) -> None:
         self._pool.close()
@@ -305,7 +326,7 @@ class PostgresApiAuth:
                 "auth_unavailable",
                 "Authentication is temporarily unavailable.",
             ) from exc
-        if count > _LOOKUP_LIMIT_PER_MINUTE:
+        if count > self._lookup_limit_per_minute:
             raise SaasError(
                 429,
                 "rate_limit_exceeded",
@@ -345,8 +366,12 @@ class PostgresApiAuth:
                     self._redis.expire(quota_key, 35 * 24 * 3600)
                     persisted = self._month_requests(org_id, now)
                     if persisted > 1:
-                        self._redis.set(quota_key, persisted, ex=35 * 24 * 3600)
-                        used = persisted
+                        # Add rather than set: a concurrent first
+                        # request's increment stays counted. The
+                        # month count is approximate at this seam (the
+                        # persisted sum lags in-flight requests).
+                        self._redis.incrby(quota_key, persisted)
+                        used += persisted
                 if used > quota:
                     next_month = (now.replace(day=1) + timedelta(days=32)).replace(
                         day=1
@@ -437,18 +462,29 @@ class PostgresApiAuth:
             _LOG.warning("endpoint usage recording failed: %s", exc)
 
 
-def build_api_auth(database_url: str, redis_url: str) -> PostgresApiAuth:
+def build_api_auth(
+    database_url: str,
+    redis_url: str,
+    lookup_limit_per_minute: int = _DEFAULT_LOOKUP_LIMIT_PER_MINUTE,
+) -> PostgresApiAuth:
     """Build the resolver.
 
+    Args:
+        database_url: Postgres DSN of the key store.
+        redis_url: Redis used for caching and limit counters.
+        lookup_limit_per_minute: Per-minute cap on cache-miss key
+            lookups (defaults to the shared 1200; configured by
+            ``BLITZID_API_AUTH_LOOKUP_LIMIT_PER_MINUTE``).
+
     Raises:
-        BlitzIDError: If the key store URL is missing; hosted auth
-            cannot work without it.
+        BlitzIDError: If the key store URL is missing or psycopg is
+            not installed; hosted auth cannot work without them.
     """
     if not database_url:
         raise BlitzIDError(
             "BLITZID_SAAS_DATABASE_URL is required when API auth is enabled"
         )
-    return PostgresApiAuth(database_url, redis_url)
+    return PostgresApiAuth(database_url, redis_url, lookup_limit_per_minute)
 
 
 def require_api_key(
@@ -474,10 +510,10 @@ def require_api_key(
             key record carries no organization (fail closed — the
             request cannot be tenant-bound).
     """
-    config = getattr(request.app.state, "config", None)
-    if config is None or not config.auth_required:
+    config = request.app.state.config
+    if not config.auth_required:
         return None
-    resolver = getattr(request.app.state, "api_auth", None)
+    resolver = request.app.state.api_auth
     if resolver is None:
         raise SaasError(
             503, "auth_unavailable", "Authentication is temporarily unavailable."

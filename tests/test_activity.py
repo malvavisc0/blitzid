@@ -12,6 +12,7 @@ from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import fakeredis
 import pytest
 from fastapi.testclient import TestClient
 from test_api import (
@@ -28,8 +29,11 @@ from blitzid.api._activity import (
     classify_analysis,
     classify_response,
 )
-from blitzid.api._app import ApiConfig, _Workers, create_app
+from blitzid.api._app import create_app
 from blitzid.api._auth import SaasError
+from blitzid.api._config import ApiConfig
+from blitzid.api._liveness import ChallengeStore
+from blitzid.api._workers import Workers
 
 
 class FakeSink:
@@ -93,6 +97,7 @@ def _activity_client(
         store=MemoryJobStore(),
         engines=engines if engines is not None else _stub_engines(),
         activity=sink,
+        challenges=ChallengeStore(fakeredis.FakeRedis(decode_responses=True)),
     )
     with TestClient(app, raise_server_exceptions=False) as client:
         app.state.config = replace(app.state.config, auth_required=auth_required)
@@ -332,7 +337,7 @@ class TestAnalysisRecording:
     def test_outcome_is_counted_once_when_the_result_is_recorded(self) -> None:
         sink = FakeSink()
         store = MemoryJobStore()
-        workers = _Workers(store, _stub_engines(), _worker_config(), sink)
+        workers = Workers(store, _stub_engines(), _worker_config(), sink)
         store.submit("job", _tiny_image_bytes(), ["face"], "org-a")
         claimed = store.claim()
         assert claimed is not None and claimed.org == "org-a"
@@ -345,7 +350,7 @@ class TestAnalysisRecording:
     def test_retried_job_is_counted_once_when_its_result_is_recorded(self) -> None:
         sink = FakeSink()
         store = MemoryJobStore(lease_seconds=1)
-        workers = _Workers(store, _stub_engines(), _worker_config(), sink)
+        workers = Workers(store, _stub_engines(), _worker_config(), sink)
         store.submit("job", _tiny_image_bytes(), ["face"], "org-a")
         first = store.claim()
         assert first is not None
@@ -361,7 +366,7 @@ class TestAnalysisRecording:
     def test_jobs_without_an_organization_are_not_attributed(self) -> None:
         sink = FakeSink()
         store = MemoryJobStore()
-        workers = _Workers(store, _stub_engines(), _worker_config(), sink)
+        workers = Workers(store, _stub_engines(), _worker_config(), sink)
         store.submit("job", _tiny_image_bytes(), ["face"])
         claimed = store.claim()
         assert claimed is not None and claimed.org is None
@@ -371,7 +376,7 @@ class TestAnalysisRecording:
     def test_each_organization_counts_its_own_jobs(self) -> None:
         sink = FakeSink()
         store = MemoryJobStore()
-        workers = _Workers(store, _stub_engines(), _worker_config(), sink)
+        workers = Workers(store, _stub_engines(), _worker_config(), sink)
         store.submit("job-a", _tiny_image_bytes(), ["face"], "org-a")
         store.submit("job-b", _tiny_image_bytes(), ["face"], "org-b")
         for _ in range(2):
@@ -385,7 +390,7 @@ class TestAnalysisRecording:
 
     def test_analysis_metric_failure_does_not_lose_the_result(self) -> None:
         store = MemoryJobStore()
-        workers = _Workers(store, _stub_engines(), _worker_config(), ExplodingSink())
+        workers = Workers(store, _stub_engines(), _worker_config(), ExplodingSink())
         store.submit("job", _tiny_image_bytes(), ["face"], "org-a")
         claimed = store.claim()
         assert claimed is not None

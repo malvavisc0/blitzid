@@ -1,19 +1,21 @@
-"""FastAPI application: lifespan, engine singletons, workers, routes.
+"""FastAPI application: lifespan, engine singletons, routes.
 
 Engine singletons start at lifespan startup (not per request), guarded
 by per-engine locks, with the face detector's LRU cache disabled —
 uploads are unique images, so the cache gives no hits and its
 non-thread-safe ``OrderedDict`` LRU would be a data race. Worker
-threads claim queued jobs from Redis and run analyses locally (the
-concurrency cap bounds per-process analyses); a heartbeat extends each
-running job's claim lease, and a lease sweeper requeues jobs abandoned
-by a crashed worker.
+threads (see ``_workers.py``) claim queued jobs from Redis and run
+analyses locally, and liveness challenges live in Redis (see
+``_liveness.py``), so every replica behind a load balancer shares one
+queue and one challenge store.
 
 Env knobs (see ``.env.example``): ``BLITZID_API_REDIS_URL``,
 ``BLITZID_API_MAX_UPLOAD_MB``, ``BLITZID_API_JOB_TTL_SECONDS``,
 ``BLITZID_API_MAX_QUEUED_JOBS``, ``BLITZID_API_MAX_CONCURRENT_JOBS``,
-``BLITZID_API_JOB_LEASE_SECONDS`` — plus ``BLITZID_MODELS_DIR`` for
-the engine weights and ``BLITZID_LLM_*`` for the structured engine.
+``BLITZID_API_JOB_LEASE_SECONDS``,
+``BLITZID_API_AUTH_LOOKUP_LIMIT_PER_MINUTE`` — plus
+``BLITZID_MODELS_DIR`` for the engine weights and ``BLITZID_LLM_*``
+for the structured engine.
 """
 
 from __future__ import annotations
@@ -21,13 +23,11 @@ from __future__ import annotations
 import importlib
 import logging
 import os
-import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from importlib.metadata import version
 from types import MappingProxyType
 from typing import Annotated, Any
@@ -39,6 +39,7 @@ from fastapi import (
     FastAPI,
     File,
     Form,
+    Header,
     HTTPException,
     Path,
     Request,
@@ -53,16 +54,14 @@ from blitzid.api._activity import (
     ActivityMiddleware,
     ActivitySink,
     build_activity_sink,
-    classify_analysis,
 )
-from blitzid.api._analyze import FACE_CROP_PADDING, Engines, run_job
+from blitzid.api._analyze import FACE_CROP_PADDING, Engines
 from blitzid.api._auth import SaasError, build_api_auth, require_api_key
+from blitzid.api._config import ApiConfig
 from blitzid.api._jobs import (
-    ClaimedJob,
     JobSnapshot,
     QueueFullError,
     RedisJobStore,
-    StaleClaimError,
 )
 from blitzid.api._liveness import _CHALLENGE_TTL, ChallengeStore
 from blitzid.api._routes import (
@@ -90,13 +89,14 @@ from blitzid.api._upload import (
     validate_analyze_upload,
     validate_image_upload,
 )
+from blitzid.api._workers import Workers
 from blitzid.exceptions import BlitzIDError, FaceVerificationError, ModelError
 from blitzid.face._antispoof import AntiSpoofReader
 from blitzid.face._attributes import FaceAttributeReader
 from blitzid.face._face import Face
 from blitzid.face._motion import verify_action
 from blitzid.face.detector import FaceDetectorDNN
-from blitzid.face.verifier import FaceVerifier
+from blitzid.face.verifier import FaceVerifier, pick_face
 from blitzid.reading.barcode import BarcodeReader
 from blitzid.reading.document import DocumentCropper
 from blitzid.reading.mrz import MRZReader
@@ -169,7 +169,7 @@ deployments have no built-in auth; put them behind your own proxy.
 plan · `404` unknown job id · `410` result claimed or expired · `413` upload
 too large · `415` PDF on
 an image-only route · `422` invalid field or no usable face · `429` rate limit ·
-`503` queue or job store unavailable (retry after `Retry-After`).
+`503` queue, job, or challenge store unavailable (retry after `Retry-After`).
 
 **Decisions stay yours.** Endpoints return signals and scores; choose your own
 thresholds and review policy.
@@ -183,48 +183,6 @@ _BODY_SCHEMA_RENAMES: dict[str, str] = {
     "Body_verify_faces_v1_verify_post": "VerifyUpload",
     "Body_check_liveness_v1_liveness_session_post": "LivenessFrames",
 }
-
-
-class _JobCancelled(Exception):
-    """Raised in a worker whose claim on the running job was lost."""
-
-
-@dataclass(frozen=True)
-class ApiConfig:
-    """API env-knob configuration, resolved once per app creation."""
-
-    redis_url: str
-    max_upload_bytes: int
-    ttl_seconds: int
-    max_queued: int
-    max_concurrent: int
-    lease_seconds: int
-    saas_database_url: str = ""
-    auth_required: bool = False
-    crop_allow_downloads: bool = False
-
-    @classmethod
-    def from_env(cls) -> ApiConfig:
-        """Read the ``BLITZID_API_*`` knobs with their defaults."""
-        return cls(
-            redis_url=os.environ.get(
-                "BLITZID_API_REDIS_URL", "redis://localhost:6379/0"
-            ),
-            max_upload_bytes=int(os.environ.get("BLITZID_API_MAX_UPLOAD_MB", "20"))
-            * 1024
-            * 1024,
-            ttl_seconds=int(os.environ.get("BLITZID_API_JOB_TTL_SECONDS", "900")),
-            max_queued=int(os.environ.get("BLITZID_API_MAX_QUEUED_JOBS", "50")),
-            max_concurrent=int(os.environ.get("BLITZID_API_MAX_CONCURRENT_JOBS", "2")),
-            lease_seconds=int(os.environ.get("BLITZID_API_JOB_LEASE_SECONDS", "120")),
-            saas_database_url=os.environ.get("BLITZID_SAAS_DATABASE_URL", ""),
-            auth_required=os.environ.get("BLITZID_API_AUTH_REQUIRED", "0").lower()
-            in {"1", "true", "yes", "on"},
-            crop_allow_downloads=os.environ.get(
-                "BLITZID_API_CROP_ALLOW_DOWNLOADS", "0"
-            ).lower()
-            in {"1", "true", "yes", "on"},
-        )
 
 
 def _build_engines() -> Engines:
@@ -254,7 +212,7 @@ def _build_engines() -> Engines:
             )
         except BlitzIDError as e:
             _LOG.warning("antispoof engine unavailable: %s", e)
-    ocr_reader = None
+        ocr_reader = None
     mrz_reader = None
     try:
         ocr_reader = RapidOCRReader(log_level=logging.WARNING)
@@ -282,173 +240,6 @@ def _build_engines() -> Engines:
         attribute_reader=attribute_reader,
         antispoof_reader=antispoof_reader,
     )
-
-
-class _Workers:
-    """Worker threads claiming jobs, plus the processing-lease sweeper."""
-
-    def __init__(
-        self,
-        store: RedisJobStore,
-        engines: Engines,
-        config: ApiConfig,
-        activity: ActivitySink | None = None,
-    ) -> None:
-        self._store = store
-        self._engines = engines
-        self._config = config
-        self._activity = activity
-        self._stop = threading.Event()
-        self._threads = [
-            threading.Thread(
-                target=self._work, name=f"blitzid-worker-{index}", daemon=True
-            )
-            for index in range(config.max_concurrent)
-        ]
-        self._sweeper = threading.Thread(
-            target=self._sweep, name="blitzid-sweeper", daemon=True
-        )
-
-    def start(self) -> None:
-        """Recover abandoned jobs, then start workers and the sweeper."""
-        self._sweep_once()
-        for thread in self._threads:
-            thread.start()
-        self._sweeper.start()
-
-    def stop(self) -> None:
-        """Signal stop and join running analyses (bounded wait)."""
-        self._stop.set()
-        for thread in [*self._threads, self._sweeper]:
-            thread.join(timeout=5.0)
-
-    def _work(self) -> None:
-        while not self._stop.is_set():
-            claimed = self._claim_safely()
-            if claimed is None:
-                self._stop.wait(0.1)
-                continue
-            self._execute(claimed)
-
-    def _execute(self, claimed: ClaimedJob) -> None:
-        """Run one claimed job; any failure becomes a failed result.
-
-        The claim lease is extended by a heartbeat thread while the
-        analysis runs, so the sweeper only requeues jobs whose worker
-        actually died. When the lease is lost mid-run (the job was
-        re-claimed by another worker), this worker finishes what it
-        is doing but discards the result — the new owner's result
-        wins.
-        """
-        cancelled = threading.Event()
-        try:
-            with self._lease_heartbeat(claimed, cancelled):
-                result = run_job(claimed.image, claimed.types, self._engines)
-        except _JobCancelled:
-            _LOG.warning(
-                "job %s abandoned by this worker (claim lost mid-run)",
-                claimed.job_id,
-            )
-            return
-        except Exception as e:  # report, never crash the worker
-            _LOG.warning("job %s failed: %s: %s", claimed.job_id, type(e).__name__, e)
-            result = {"state": "failed", "error": f"{type(e).__name__}: {e}"}
-        try:
-            self._store.write_result(claimed.job_id, claimed.token, result)
-        except StaleClaimError:
-            _LOG.warning(
-                "job %s result discarded (claim lost before the write)",
-                claimed.job_id,
-            )
-        except redis.RedisError as e:
-            _LOG.error("job %s result lost (store unavailable): %s", claimed.job_id, e)
-        else:
-            self._record_analysis(claimed, result)
-
-    def _record_analysis(self, claimed: ClaimedJob, result: dict[str, Any]) -> None:
-        """Count one terminal job outcome; never raises into the worker.
-
-        Runs only after the result is recorded (a discarded stale claim
-        is not counted — the re-claimed worker's write counts), so each
-        terminal job is counted exactly once. Jobs without an owning
-        organization are never attributed to one.
-        """
-        if self._activity is None or claimed.org is None:
-            return
-        try:
-            self._activity.record_analysis(
-                day=datetime.now(UTC).date(),
-                org_id=claimed.org,
-                route_template=ANALYZE_ROUTE,
-                outcome=classify_analysis(result),
-            )
-        except Exception as e:
-            _LOG.warning("analysis metric dropped: %s", e)
-
-    @contextmanager
-    def _lease_heartbeat(
-        self, claimed: ClaimedJob, cancelled: threading.Event
-    ) -> Iterator[None]:
-        """Extend a job's claim lease on a background thread.
-
-        Sets *cancelled* when the claim lease is lost (the running
-        analysis is not interrupted); the check after the context
-        exits raises :class:`_JobCancelled` so the worker discards
-        its result.
-        """
-        stop = threading.Event()
-        heartbeat = threading.Thread(
-            target=self._heartbeat,
-            args=(claimed, stop, cancelled),
-            name=f"blitzid-heartbeat-{claimed.job_id}",
-            daemon=True,
-        )
-        heartbeat.start()
-        try:
-            yield
-        finally:
-            stop.set()
-            heartbeat.join(timeout=1.0)
-        if cancelled.is_set():
-            raise _JobCancelled
-
-    def _heartbeat(
-        self, claimed: ClaimedJob, stop: threading.Event, cancelled: threading.Event
-    ) -> None:
-        """Renew a job's claim lease until told to stop.
-
-        A failed renewal (the claim was lost) flags the result for
-        discard — the re-claimed worker owns the job now.
-        """
-        interval = max(1.0, self._config.lease_seconds / 3)
-        while not stop.wait(interval):
-            try:
-                if not self._store.renew(claimed.job_id, claimed.token):
-                    cancelled.set()
-                    return
-            except redis.RedisError as e:
-                _LOG.warning("job %s lease renewal failed: %s", claimed.job_id, e)
-
-    def _claim_safely(self) -> ClaimedJob | None:
-        try:
-            return self._store.claim()
-        except redis.RedisError:
-            self._stop.wait(1.0)
-            return None
-
-    def _sweep(self) -> None:
-        interval = max(1.0, self._config.lease_seconds / 3)
-        while not self._stop.wait(interval):
-            self._sweep_once()
-
-    def _sweep_once(self) -> None:
-        try:
-            recovered = self._store.sweep()
-        except redis.RedisError as e:
-            _LOG.error("lease sweep failed: %s", e)
-        else:
-            if recovered:
-                _LOG.warning("lease sweep recovered %d abandoned job(s)", recovered)
 
 
 def _rename_schema_refs(node: Any, renames: Mapping[str, str]) -> None:
@@ -509,6 +300,7 @@ def create_app(
     store: RedisJobStore | None = None,
     engines: Engines | None = None,
     activity: ActivitySink | None = None,
+    challenges: ChallengeStore | None = None,
 ) -> FastAPI:
     """Build the FastAPI app with every route under the ``/v1`` prefix.
 
@@ -520,6 +312,8 @@ def create_app(
         activity: Activity metrics sink; default-constructed from
             ``BLITZID_SAAS_DATABASE_URL`` when auth is enabled. Tests
             inject a fake.
+        challenges: Liveness challenge store to use; default-constructed
+            from ``BLITZID_API_REDIS_URL``. Tests inject a fake.
     """
 
     @asynccontextmanager
@@ -539,7 +333,11 @@ def create_app(
         app.state.config = config
         app.state.store = job_store
         app.state.engines = app_engines
-        app.state.challenges = ChallengeStore()
+        app.state.challenges = (
+            challenges
+            if challenges is not None
+            else ChallengeStore.from_url(config.redis_url)
+        )
         app.state.cropper = DocumentCropper(
             detector=app_engines.detector,
             detector_lock=app_engines.detector_lock,
@@ -552,7 +350,11 @@ def create_app(
                 "is populated"
             )
         api_auth = (
-            build_api_auth(config.saas_database_url, config.redis_url)
+            build_api_auth(
+                config.saas_database_url,
+                config.redis_url,
+                config.auth_lookup_limit_per_minute,
+            )
             if config.auth_required
             else None
         )
@@ -563,7 +365,7 @@ def create_app(
             else None
         )
         app.state.activity = activity if activity is not None else built_activity
-        workers = _Workers(job_store, app_engines, config, app.state.activity)
+        workers = Workers(job_store, app_engines, config, app.state.activity)
         workers.start()
         yield
         workers.stop()
@@ -654,44 +456,6 @@ def _parse_bbox(value: str | None, field: str) -> tuple[int, int, int, int] | No
     return (x, y, w, h)
 
 
-def _overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> int:
-    """Intersection area of two ``(x, y, w, h)`` boxes."""
-    ax, ay, aw, ah = a
-    bx, by, bw, bh = b
-    width = max(0, min(ax + aw, bx + bw) - max(ax, bx))
-    height = max(0, min(ay + ah, by + bh) - max(ay, by))
-    return width * height
-
-
-def _pin_score(face: Face, pinned: tuple[int, int, int, int]) -> tuple[float, float]:
-    """Rank pin coverage, then IoU, without favoring large peripheral faces."""
-    intersection = _overlap(face.bbox, pinned)
-    if intersection == 0:
-        return 0.0, 0.0
-    face_area = face.bbox[2] * face.bbox[3]
-    pinned_area = pinned[2] * pinned[3]
-    union = face_area + pinned_area - intersection
-    return intersection / min(face_area, pinned_area), intersection / union
-
-
-def _pick_face(
-    faces: list[Face], pinned: tuple[int, int, int, int] | None, image: str
-) -> Face:
-    """Pick the compared face: best overlap with a pinned box, else best score.
-
-    Raises:
-        FaceVerificationError: When the image holds no usable face.
-    """
-    if not faces:
-        raise FaceVerificationError(f"No face detected in {image}")
-    if pinned is None:
-        return max(faces, key=lambda f: f.confidence)
-    best = max(faces, key=lambda f: _pin_score(f, pinned))
-    if _overlap(best.bbox, pinned) <= 0:
-        raise FaceVerificationError(f"No face found in the pinned region of {image}")
-    return best
-
-
 def _face_evidence(img: np.ndarray, selected: Face, faces: list[Face]) -> ComparedFace:
     """Build the /verify evidence for one compared face."""
     crop = crop_with_padding(img, selected.bbox, FACE_CROP_PADDING)
@@ -770,6 +534,21 @@ def _submit_safely(
         raise HTTPException(
             503, f"job store unavailable: {e}", headers={"Retry-After": "1"}
         ) from e
+
+
+def _authenticated(resolver: Any, authorization: str | None) -> bool:
+    """Whether a valid API key backs this request (quota-free).
+
+    Reuses the full authentication path (cache, lookup, digest,
+    revocation, entitlement) without charging quota or recording
+    usage, so health details stay free for a valid key while the
+    endpoint stays anonymous for load balancers.
+    """
+    try:
+        resolver.authenticate_and_enforce(authorization, charge_quota=False)
+    except SaasError:
+        return False
+    return True
 
 
 def _register_routes(app: FastAPI) -> None:
@@ -1006,8 +785,8 @@ def _register_routes(app: FastAPI) -> None:
             faces1 = engines.detector.detect_face_landmarks(img1)
             faces2 = engines.detector.detect_face_landmarks(img2)
         try:
-            selected1 = _pick_face(faces1, pinned1, "image1")
-            selected2 = _pick_face(faces2, pinned2, "image2")
+            selected1 = pick_face(faces1, pinned1, label="image1")
+            selected2 = pick_face(faces2, pinned2, label="image2")
             with engines.verifier_lock:
                 result = engines.verifier.verify_faces(img1, selected1, img2, selected2)
         except FaceVerificationError as e:
@@ -1037,10 +816,30 @@ def _register_routes(app: FastAPI) -> None:
             "Issue a one-use, short-lived random action for the client to "
             "perform while capturing the three frames."
         ),
+        responses={
+            503: {
+                "description": (
+                    "Challenge store unavailable (retry after `Retry-After`)."
+                ),
+                "headers": {
+                    "Retry-After": {
+                        "description": "Seconds to wait before retrying.",
+                        "schema": {"type": "string"},
+                    }
+                },
+            }
+        },
     )
     def issue_liveness_challenge(request: Request) -> ChallengeResponse:
         """Issue one random liveness action (one-use, short-lived)."""
-        challenge_id, action = request.app.state.challenges.issue()
+        try:
+            challenge_id, action = request.app.state.challenges.issue()
+        except redis.RedisError as e:
+            raise HTTPException(
+                503,
+                "challenge store unavailable",
+                headers={"Retry-After": "1"},
+            ) from e
         return ChallengeResponse(
             challenge_id=challenge_id, action=action, expires_in=_CHALLENGE_TTL
         )
@@ -1063,6 +862,17 @@ def _register_routes(app: FastAPI) -> None:
             413: {"description": "A frame exceeds the configured size cap."},
             415: {"description": "PDF upload; this endpoint accepts images only."},
             422: {"description": "No usable face in a frame."},
+            503: {
+                "description": (
+                    "Challenge store unavailable (retry after `Retry-After`)."
+                ),
+                "headers": {
+                    "Retry-After": {
+                        "description": "Seconds to wait before retrying.",
+                        "schema": {"type": "string"},
+                    }
+                },
+            },
         },
     )
     def check_liveness(
@@ -1081,7 +891,14 @@ def _register_routes(app: FastAPI) -> None:
             raise _engine_unavailable(
                 request, "liveness requires the YuNet detector (face engine)"
             )
-        action = request.app.state.challenges.consume(challenge_id)
+        try:
+            action = request.app.state.challenges.consume(challenge_id)
+        except redis.RedisError as e:
+            raise HTTPException(
+                503,
+                "challenge store unavailable",
+                headers={"Retry-After": "1"},
+            ) from e
         if action is None:
             raise HTTPException(410, "challenge unknown, expired, or already used")
         config: ApiConfig = request.app.state.config
@@ -1096,7 +913,7 @@ def _register_routes(app: FastAPI) -> None:
             found = [engines.detector.detect_face_landmarks(frame) for frame in frames]
         try:
             picked = [
-                _pick_face(faces, None, f"frame {index + 1}")
+                pick_face(faces, None, label=f"frame {index + 1}")
                 for index, faces in enumerate(found)
             ]
         except FaceVerificationError as e:
@@ -1116,6 +933,17 @@ def _register_routes(app: FastAPI) -> None:
         response_model=HealthResponse,
         tags=["Health"],
         summary="Service health",
+        description=(
+            "Report engine, Redis, and job availability for orchestration. "
+            "Returns ``503`` when the job store is unreachable (the service "
+            "cannot accept or process jobs, so the container is unhealthy); "
+            "a missing engine stays ``200`` with its ``models`` flag false — "
+            "submitting that analysis yields a precise ``400``.\n\n"
+            "With hosted key auth enabled, anonymous callers receive only "
+            "`status` and `version` — engine flags, job counts, revision, and "
+            "backend readiness are visible to a valid API key only (quota-"
+            "free) or when auth is disabled (self-hosted)."
+        ),
         responses={
             503: {
                 "model": HealthResponse,
@@ -1125,27 +953,35 @@ def _register_routes(app: FastAPI) -> None:
             }
         },
     )
-    def health(request: Request, response: Response) -> HealthResponse:
+    def health(
+        request: Request,
+        response: Response,
+        authorization: Annotated[str | None, Header()] = None,
+    ) -> HealthResponse:
         """Report engine, Redis, and job availability for orchestration.
 
-        Returns ``503`` when the job store is unreachable (the service
-        cannot accept or process jobs, so the container is unhealthy);
-        a missing engine stays ``200`` with its ``models`` flag false —
-        submitting that analysis yields a precise ``400``.
+        With auth required, the detailed body is gated on a valid key;
+        anonymous callers (load balancers) get ``status`` and ``version``
+        only, and the status code still carries the health verdict.
         """
         store: RedisJobStore = request.app.state.store
         engines: Engines = request.app.state.engines
         config: ApiConfig = request.app.state.config
         redis_ok = store.ping()
         auth_ok: bool | None = None
+        detailed = True
         if config.auth_required:
-            resolver = getattr(request.app.state, "api_auth", None)
+            resolver = request.app.state.api_auth
             auth_ok = bool(resolver is not None and resolver.ready())
+            detailed = _authenticated(resolver, authorization)
         healthy = redis_ok and auth_ok is not False
         if not healthy:
             response.status_code = 503
+        status = "ok" if healthy else "degraded"
+        if not detailed:
+            return HealthResponse(status=status, version=request.app.version)
         return HealthResponse(
-            status="ok" if healthy else "degraded",
+            status=status,
             version=request.app.version,
             revision=request.app.state.revision,
             models={

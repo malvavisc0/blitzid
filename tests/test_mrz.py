@@ -19,6 +19,7 @@ from blitzid.reading.mrz import (
     _parse_name,
     _read_mrz,
     _select_mrz_lines,
+    printed_lines,
 )
 from blitzid.reading.ocr import OCRText
 
@@ -459,3 +460,58 @@ class TestMRZReaderParse:
         reader = MRZReader(reader=_FakeOCRReader([]))  # type: ignore[arg-type]
         with pytest.raises(MRZError, match="no MRZ found"):
             reader.parse([])
+
+
+class TestPrintedLines:
+    """The visual-zone filter must drop code-strip lines, keep everything else."""
+
+    def _line(self, text: str, y: int = 0) -> OCRText:
+        return OCRText(bbox=(0, y, 10, 10), text=text, confidence=0.9)
+
+    def test_drops_mrz_lines(self) -> None:
+        lines = [
+            self._line("I<NLDSPECI20142999999990<<<<<8", y=0),
+            self._line("6503101F2403096NLD<<<<<<<<<<<8", y=30),
+            self._line("DE<BRUIJN<<WILLEKE<LISELOTTE<<", y=60),
+        ]
+        assert printed_lines(lines) == []
+
+    def test_keeps_visual_zone_lines(self) -> None:
+        lines = [
+            self._line("SPECI2014"),
+            self._line("999999990"),
+            self._line("De Bruijn"),
+            self._line("10 MAA/MAR 1965"),
+            self._line("IDENTITY CARD"),
+        ]
+        assert printed_lines(lines) == lines
+
+    def test_keeps_short_alnum_runs(self) -> None:
+        # 9 chars of digits is a printed field, not a 30-char code strip.
+        assert [t.text for t in printed_lines([self._line("999999990")])] == [
+            "999999990"
+        ]
+
+    def test_keeps_long_printed_identifier(self) -> None:
+        line = self._line("ABCDEFGHIJKLMNOP")
+        assert printed_lines([line]) == [line]
+
+    def test_keeps_document_heading(self) -> None:
+        line = self._line("PERSONALAUSWEIS")
+        assert printed_lines([line]) == [line]
+
+    def test_drops_mrz_lines_with_ocr_spaces(self) -> None:
+        lines = [
+            self._line("I<NLD SPECI20142999999990<<<<<8", y=0),
+            self._line("6503101F2403096NLD<<<<<<<<<<<8", y=30),
+            self._line("DE<BRUIJN<<WILLEKE<LISELOTTE<<", y=60),
+        ]
+        assert printed_lines(lines) == []
+
+    def test_keeps_grouped_printed_serial_at_mrz_length(self) -> None:
+        line = self._line("ABCDEFGHIJKLMNOPQRSTUVWXYZ 1234")
+        assert printed_lines([line]) == [line]
+
+    def test_keeps_incomplete_mrz_candidate(self) -> None:
+        line = self._line("I<NLDSPECI20142999999990<<<<<8")
+        assert printed_lines([line]) == [line]

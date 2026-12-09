@@ -17,7 +17,7 @@ import pytest
 import zxingcpp
 
 from blitzid import BarcodeError, BarcodeReader, BlitzIDError
-from blitzid.reading.barcode import _parse_aamva, _record_dict
+from blitzid.reading.barcode import _parse_aamva
 
 _VERSIONS = tuple(f"{number:02d}" for number in range(2, 15))
 
@@ -376,8 +376,8 @@ class TestPublishedSample:
 
 
 class TestSectionBody:
-    def test_record_dict_serializes_a_parsed_record(self) -> None:
-        body = _record_dict(_parse_aamva(_payload("10")))
+    def test_to_dict_serializes_a_parsed_record(self) -> None:
+        body = _parse_aamva(_payload("10")).to_dict()
         assert body["birth_date"] == "1989-01-24"
         assert body["issue_date"] == "2013-06-04"
         assert body["expiry_date"] == "2035-01-31"

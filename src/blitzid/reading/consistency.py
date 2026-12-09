@@ -21,7 +21,7 @@ Pure functions over already-parsed records: no models, no I/O.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from types import MappingProxyType
@@ -37,6 +37,7 @@ __all__ = [
     "FieldComparison",
     "PhotoComparison",
     "cross_check",
+    "document_photo",
 ]
 
 Verdict = Literal["match", "partial", "mismatch", "unavailable"]
@@ -226,6 +227,23 @@ class ConsistencyReport:
     comparisons: tuple[FieldComparison, ...]
     photo_comparisons: tuple[PhotoComparison, ...]
     consistent: bool
+
+
+def document_photo(attributes: Sequence[FaceAttributes]) -> FaceAttributes | None:
+    """The document portrait's attributes: its highest-confidence face.
+
+    A document photo holds exactly one portrait, so the most
+    confidently detected face is the portrait; stray background faces
+    score lower. Pass the result as :func:`cross_check`'s ``photo``.
+
+    Args:
+        attributes: Per-face attribute predictions, e.g.
+            :meth:`FaceAttributeReader.read_faces` output.
+
+    Returns:
+        The portrait's attributes, or None when no face was found.
+    """
+    return max(attributes, key=lambda item: item.confidence) if attributes else None
 
 
 def cross_check(

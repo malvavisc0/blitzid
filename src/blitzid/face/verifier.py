@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import cv2
@@ -31,16 +32,68 @@ from blitzid.face._sface import (
 )
 from blitzid.face.detector import FaceDetectorDNN
 
-__all__ = ["FaceVerifier", "VerificationResult"]
+__all__ = ["FaceVerifier", "VerificationResult", "pick_face"]
 
 DEFAULT_THRESHOLD = SFACE_COSINE_THRESHOLD
+
+_BBox = tuple[int, int, int, int]
+
+
+def _overlap(a: _BBox, b: _BBox) -> int:
+    """Intersection area of two ``(x, y, w, h)`` boxes."""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    width = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    height = max(0, min(ay + ah, by + bh) - max(ay, by))
+    return width * height
+
+
+def _pin_score(face: Face, pinned: _BBox) -> tuple[float, float]:
+    """Rank pin coverage, then IoU, without favoring large peripheral faces."""
+    intersection = _overlap(face.bbox, pinned)
+    if intersection == 0:
+        return 0.0, 0.0
+    face_area = face.bbox[2] * face.bbox[3]
+    pinned_area = pinned[2] * pinned[3]
+    union = face_area + pinned_area - intersection
+    return intersection / min(face_area, pinned_area), intersection / union
+
+
+def pick_face(
+    faces: Sequence[Face],
+    pinned: _BBox | None = None,
+    *,
+    label: str = "image",
+) -> Face:
+    """Pick the face to compare: best overlap with a pinned box, else best score.
+
+    Args:
+        faces: Detected faces of one image, in any order.
+        pinned: Optional ``(x, y, w, h)`` region the caller cares about;
+            the face covering the most of it wins (coverage before IoU,
+            so a large peripheral face cannot outweigh a contained one).
+        label: Name of the image for error messages, e.g. ``"image1"``.
+
+    Returns:
+        The selected face.
+
+    Raises:
+        FaceVerificationError: When the image holds no usable face, or
+            no face overlaps the pinned region.
+    """
+    if not faces:
+        raise FaceVerificationError(f"No face detected in {label}")
+    if pinned is None:
+        return max(faces, key=lambda f: f.confidence)
+    best = max(faces, key=lambda f: _pin_score(f, pinned))
+    if _overlap(best.bbox, pinned) <= 0:
+        raise FaceVerificationError(f"No face found in the pinned region of {label}")
+    return best
 
 
 def _select_face(faces: list[Face], image_input: ImageInput) -> Face:
     """Pick the highest-confidence face, failing when none was found."""
-    if not faces:
-        raise FaceVerificationError(f"No face detected in image: {image_input}")
-    return max(faces, key=lambda f: f.confidence)
+    return pick_face(faces, label=f"image: {image_input}")
 
 
 class FaceVerifier:

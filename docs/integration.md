@@ -88,6 +88,12 @@ would trust with that.
 missing piece named. `503` means the job store is down and the
 container cannot accept work.
 
+On the hosted API the flags, job counts, and build revision are
+visible only with a valid API key (quota-free); anonymous callers —
+load balancers — get `status` and `version` alone, with the status
+code still carrying the verdict. Self-hosted deployments see the full
+body.
+
 ## The blocks
 
 | Block | Call | Gives you |

@@ -4,6 +4,53 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- New public API symbols, all exported from the package root:
+  `pick_face` (face-selection policy: best overlap with a pinned box,
+  else highest confidence), liveness (`verify_action`,
+  `LivenessAction`, `MotionEvidence`, `LIVENESS_ACTIONS`), and
+  `crop_with_padding` — all previously private internals the HTTP API
+  depended on.
+- `printed_lines` (`blitzid.reading.mrz`): the visual-zone filter that
+  excludes only a validated MRZ code-strip group from OCR lines.
+- `document_photo` (`blitzid.reading.consistency`): the document
+  portrait's attributes (its highest-confidence face) for
+  `cross_check`'s `photo` argument.
+- `BarcodeRecord.to_dict()`: JSON-safe serialization (dates as ISO 8601
+  strings), replacing the private `_record_dict`.
+- `BLITZID_API_AUTH_LOOKUP_LIMIT_PER_MINUTE` configures the shared
+  per-minute cap on cache-miss API-key lookups (default 1200), so the
+  Postgres-protection dial scales with tenant count instead of living
+  in code.
+
+### Changed
+
+- The API package no longer imports private library internals
+  (`_motion`, `mrz._parse`/`_select_mrz_lines`/`_normalize_mrz_line`,
+  `barcode._record_dict`): face selection, printed-text filtering, and
+  photo selection moved into the `face`/`reading` domains, and
+  `api/_app.py` was split (`_config.py`, `_workers.py`).
+- Liveness challenges are Redis-backed instead of per-process RAM:
+  any number of API replicas behind a load balancer now share one
+  challenge store, and an unreachable store fails closed with `503`
+  (never `410` or a false verify). Multi-replica deployments no longer
+  need the single-process constraint for liveness.
+- `GET /v1/health` hides engine flags, job counts, build revision, and
+  backend readiness from anonymous callers when hosted key auth is
+  enabled; they are visible with a valid API key (quota-free) or when
+  auth is disabled (self-hosted). Load balancers keep the `200`/`503`
+  verdict either way.
+- Job results for unexpected worker failures report
+  `internal error (<ExceptionType>)` instead of the exception text, and
+  `StructuredOCRReader` failures likewise report a category plus the
+  configuration hint: third-party exception messages can embed OCR
+  output and document fields, which must not reach customers or logs.
+- The hosted-auth quota re-seed after a Redis restart adds the
+  persisted month count instead of overwriting it, so a concurrent
+  first request stays counted (the month total is approximate ±1 at
+  that seam, as before).
+
 ### Fixed
 
 - Active and trialing subscriptions fail closed one hour after their

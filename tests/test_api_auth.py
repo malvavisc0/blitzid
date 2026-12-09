@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from test_api import MemoryJobStore, _stub_engines, _tiny_image_bytes
 
 from blitzid.api import _auth
+from blitzid.api._activity import build_activity_sink
 from blitzid.api._app import create_app
 from blitzid.api._auth import (
     PLAN_LIMITS,
@@ -27,6 +28,7 @@ from blitzid.api._auth import (
     build_api_auth,
     parse_authorization,
 )
+from blitzid.api._liveness import ChallengeStore
 from blitzid.exceptions import BlitzIDError
 
 VALID_KEY = "Bearer blz_live_abcdefgh." + "s" * 43
@@ -63,19 +65,68 @@ class FakeAuth:
         return self.ready_value
 
 
+def _challenge_store() -> ChallengeStore:
+    """A fakeredis-backed challenge store (no Redis server)."""
+    return ChallengeStore(fakeredis.FakeRedis(decode_responses=True))
+
+
 @pytest.fixture
 def auth_client() -> Any:
-    app = create_app(store=MemoryJobStore(), engines=_stub_engines())
+    app = create_app(
+        store=MemoryJobStore(),
+        engines=_stub_engines(),
+        challenges=_challenge_store(),
+    )
     with TestClient(app) as client:
         app.state.config = replace(app.state.config, auth_required=True)
         app.state.api_auth = FakeAuth()
         yield client
 
 
-def test_health_is_public_when_auth_is_enabled(auth_client: TestClient) -> None:
+def test_health_is_public_but_minimal_when_auth_is_enabled(
+    auth_client: TestClient,
+) -> None:
+    """Anonymous callers get the load-balancer signal only; engine
+    flags, job counts, revision, and auth readiness stay private."""
     response = auth_client.get("/v1/health")
     assert response.status_code == 200
-    assert response.json()["auth"] is True
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["version"]
+    assert body["models"] is None
+    assert body["jobs"] is None
+    assert body["redis"] is None
+    assert body["revision"] is None
+    assert body["auth"] is None
+
+
+def test_health_details_are_visible_to_a_valid_key(
+    auth_client: TestClient,
+) -> None:
+    response = auth_client.get("/v1/health", headers={"Authorization": VALID_KEY})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["auth"] is True
+    assert body["redis"] is True
+    assert set(body["models"]) == {
+        "face",
+        "verify",
+        "attributes",
+        "antispoof",
+        "ocr",
+        "mrz",
+        "barcode",
+        "structured",
+    }
+    assert set(body["jobs"]) == {"queued", "running", "stored"}
+
+
+def test_health_detail_check_is_quota_free(auth_client: TestClient) -> None:
+    fake = UsageFakeAuth()
+    auth_client.app.state.api_auth = fake
+    auth_client.get("/v1/health", headers={"Authorization": VALID_KEY})
+    assert fake.charge_flags == [False]
+    assert fake.recorded == []
 
 
 def test_protected_route_requires_a_key(auth_client: TestClient) -> None:
@@ -129,7 +180,7 @@ def test_auth_unavailable_fails_closed(auth_client: TestClient) -> None:
     assert response.json()["error"]["code"] == "auth_unavailable"
     health = auth_client.get("/v1/health")
     assert health.status_code == 503
-    assert health.json()["auth"] is False
+    assert health.json()["status"] == "degraded"
 
 
 class UsageFakeAuth(FakeAuth):
@@ -202,6 +253,7 @@ def test_unknown_prefix_is_negatively_cached(
 ) -> None:
     resolver = object.__new__(_auth.PostgresApiAuth)
     resolver._redis = fakeredis.FakeRedis(decode_responses=True)
+    resolver._lookup_limit_per_minute = 1200
     calls: list[str] = []
 
     def missing(prefix: str) -> None:
@@ -221,7 +273,7 @@ def test_lookup_flood_is_rate_limited(
 ) -> None:
     resolver = object.__new__(_auth.PostgresApiAuth)
     resolver._redis = fakeredis.FakeRedis(decode_responses=True)
-    monkeypatch.setattr(_auth, "_LOOKUP_LIMIT_PER_MINUTE", 1)
+    resolver._lookup_limit_per_minute = 1
     now = datetime(2027, 1, 1, 0, 0, 30, tzinfo=UTC)
     resolver._allow_lookup(now)
     with pytest.raises(SaasError) as exc:
@@ -368,9 +420,10 @@ def test_quota_rehydrates_from_persistent_usage(
     now = datetime(2027, 1, 5, tzinfo=UTC)
     record = {"key_id": "key-1", "org_id": "org-1"}
     resolver._enforce_limits(record, quota=50, per_minute=None, now=now)
-    assert resolver._redis.get("quota:org-1:202701") == "42"
-    resolver._enforce_limits(record, quota=50, per_minute=None, now=now)
+    # The rehydrated count includes this request: 42 recorded + 1 here.
     assert resolver._redis.get("quota:org-1:202701") == "43"
+    resolver._enforce_limits(record, quota=50, per_minute=None, now=now)
+    assert resolver._redis.get("quota:org-1:202701") == "44"
 
     monkeypatch.setattr(resolver, "_month_requests", lambda org_id, now: 60)
     with pytest.raises(SaasError) as exc:
@@ -378,6 +431,22 @@ def test_quota_rehydrates_from_persistent_usage(
             {"key_id": "key-2", "org_id": "org-2"}, quota=50, per_minute=None, now=now
         )
     assert exc.value.code == "quota_exceeded"
+
+
+def test_build_api_auth_missing_psycopg_raises_install_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    with pytest.raises(BlitzIDError, match="`api` extra"):
+        build_api_auth("postgresql://key-store", "redis://localhost:6379/0")
+
+
+def test_build_activity_sink_missing_psycopg_raises_install_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    with pytest.raises(BlitzIDError, match="`api` extra"):
+        build_activity_sink("postgresql://key-store")
 
 
 def test_job_polling_is_free_and_unrecorded(auth_client: TestClient) -> None:

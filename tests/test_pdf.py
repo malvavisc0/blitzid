@@ -11,8 +11,8 @@ from blitzid.api._pdf import (
     MAX_PDF_PAGES,
     PDF_DPI,
     is_pdf_bytes,
+    iter_pdf_pages,
     pdf_page_count,
-    render_pdf_pages,
 )
 from blitzid.exceptions import ImageError
 
@@ -57,7 +57,7 @@ def test_page_count_rejects_tiny_page(pdf_factory: Callable[..., bytes]) -> None
 
 
 def test_render_produces_bgr_pages(pdf_factory: Callable[..., bytes]) -> None:
-    pages = render_pdf_pages(pdf_factory(2, width=200.0, height=100.0))
+    pages = list(iter_pdf_pages(pdf_factory(2, width=200.0, height=100.0)))
     assert len(pages) == 2
     for page in pages:
         assert isinstance(page, np.ndarray)
@@ -71,12 +71,12 @@ def test_render_produces_bgr_pages(pdf_factory: Callable[..., bytes]) -> None:
 
 def test_render_rejects_oversized_page(pdf_factory: Callable[..., bytes]) -> None:
     with pytest.raises(ImageError, match="renders to"):
-        render_pdf_pages(pdf_factory(2, width=20000.0, height=100.0))
+        list(iter_pdf_pages(pdf_factory(2, width=20000.0, height=100.0)))
 
 
 def test_render_rejects_too_many_pages(pdf_factory: Callable[..., bytes]) -> None:
     with pytest.raises(ImageError, match=f"limit is {MAX_PDF_PAGES}"):
-        render_pdf_pages(pdf_factory(MAX_PDF_PAGES + 1))
+        list(iter_pdf_pages(pdf_factory(MAX_PDF_PAGES + 1)))
 
 
 def test_render_failure_is_an_image_error(
@@ -90,7 +90,7 @@ def test_render_failure_is_an_image_error(
     monkeypatch.setattr(pdfium.PdfPage, "render", fail_render)
 
     with pytest.raises(ImageError, match="page 1 failed to render"):
-        render_pdf_pages(pdf_factory(1))
+        list(iter_pdf_pages(pdf_factory(1)))
 
 
 def test_page_count_rejects_render_budget(
@@ -103,9 +103,9 @@ def test_page_count_rejects_render_budget(
 
 def test_render_rejects_render_budget(pdf_factory: Callable[..., bytes]) -> None:
     with pytest.raises(ImageError, match="MP in total"):
-        render_pdf_pages(pdf_factory(2, width=2000.0, height=2000.0))
+        list(iter_pdf_pages(pdf_factory(2, width=2000.0, height=2000.0)))
 
 
 def test_render_allows_ten_letter_pages(pdf_factory: Callable[..., bytes]) -> None:
-    pages = render_pdf_pages(pdf_factory(10, width=612.0, height=792.0))
+    pages = list(iter_pdf_pages(pdf_factory(10, width=612.0, height=792.0)))
     assert len(pages) == 10

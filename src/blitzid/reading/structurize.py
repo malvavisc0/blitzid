@@ -377,8 +377,13 @@ class StructuredOCRReader:
         except BlitzIDError:
             raise
         except Exception as e:
+            # Third-party errors can embed OCR text or the endpoint URL,
+            # so only the exception type is passed on; the cause stays on
+            # the exception for server-side inspection.
+            self.logger.warning("structured extraction failed: %s", type(e).__name__)
             raise ModelError(
-                f"Structured extraction failed against {self.base_url}: {e}"
+                f"structured extraction failed ({type(e).__name__}); check "
+                "the BLITZID_LLM_* configuration and the LLM service status"
             ) from e
         if not isinstance(output, Extraction):
             raise ModelError(f"Expected StructuredOCR, got {type(output).__name__}")

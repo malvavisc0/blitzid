@@ -25,9 +25,23 @@ from typing import Literal
 from blitzid.exceptions import BlitzIDError
 from blitzid.face._face import Face
 
-__all__ = ["LivenessAction", "MotionEvidence", "verify_action"]
+__all__ = [
+    "LIVENESS_ACTIONS",
+    "LivenessAction",
+    "MotionEvidence",
+    "verify_action",
+]
 
 LivenessAction = Literal["turn_head", "smile", "move_closer"]
+
+#: Every action a challenge may request, in issue order. The API's
+#: challenge store picks from this tuple; adding an action here (and a
+#: check in :func:`verify_action`) is the whole rollout.
+LIVENESS_ACTIONS: tuple[LivenessAction, ...] = (
+    "turn_head",
+    "smile",
+    "move_closer",
+)
 
 _TURN_MIN = 0.12
 _SMILE_MIN = 0.15

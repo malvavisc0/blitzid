@@ -52,8 +52,9 @@ import fakeredis
 import redis
 from fastapi.testclient import TestClient
 
-from blitzid.api._analyze import Engines, _printed_texts
-from blitzid.api._app import ApiConfig, _pick_face, _Workers, create_app
+from blitzid.api._analyze import Engines
+from blitzid.api._app import create_app
+from blitzid.api._config import ApiConfig
 from blitzid.api._jobs import (
     CLAIM_PREFIX,
     JOB_PREFIX,
@@ -66,6 +67,8 @@ from blitzid.api._jobs import (
     RedisJobStore,
     StaleClaimError,
 )
+from blitzid.api._liveness import ChallengeStore
+from blitzid.api._workers import Workers
 
 
 def _now() -> float:
@@ -514,12 +517,19 @@ def _tiny_image_bytes() -> bytes:
     return _image_bytes(np.zeros((60, 80, 3), dtype=np.uint8))
 
 
+def _challenge_store() -> ChallengeStore:
+    """A fakeredis-backed challenge store (no Redis server)."""
+    return ChallengeStore(fakeredis.FakeRedis(decode_responses=True))
+
+
 def _client(
     store: MemoryJobStore | RedisJobStore | None = None,
     engines: Engines | None = None,
 ) -> TestClient:
     app = create_app(
-        store=store, engines=engines if engines is not None else _stub_engines()
+        store=store,
+        engines=engines if engines is not None else _stub_engines(),
+        challenges=_challenge_store(),
     )
     return TestClient(app)
 
@@ -622,13 +632,17 @@ class TestSubmitLifecycle:
             response = client.get(f"{_API}/jobs/doesnotexist")
             assert response.status_code == 404
 
-    def test_failed_job_reports_error(self) -> None:
-        engines = _stub_engines(faces=RuntimeError("engine exploded"))
+    def test_failed_job_error_is_sanitized(self) -> None:
+        """An unexpected engine failure reports a category, never the
+        exception text — third-party errors can embed OCR output and
+        document fields (PII) that must not reach the polled result."""
+        engines = _stub_engines(faces=RuntimeError("engine exploded: JANE DOE"))
         with _client(store=MemoryJobStore(), engines=engines) as client:
             response = _submit(client)
             result = _poll_done(client, response.json()["job_id"])
             assert result["status"] == "failed"
-            assert "engine exploded" in result["error"]
+            assert result["error"] == "internal error (RuntimeError)"
+            assert "JANE DOE" not in result["error"]
 
     def test_mrz_not_found_is_section_error(self) -> None:
         engines = _stub_engines(mrz=MRZError("no MRZ found among OCR text lines"))
@@ -722,7 +736,7 @@ class TestSubmitLifecycle:
             max_concurrent=0,
             lease_seconds=3,
         )
-        workers = _Workers(store, _stub_engines(), config)
+        workers = Workers(store, _stub_engines(), config)
         store.submit("job", b"image", ["face"])
         claimed = store.claim()
         assert claimed is not None
@@ -750,7 +764,7 @@ class TestSubmitLifecycle:
             lease_seconds=120,
         )
         engines = _stub_engines()
-        workers = _Workers(store, engines, config)
+        workers = Workers(store, engines, config)
         store.submit("job", _tiny_image_bytes(), ["face"])
         claimed = store.claim()
         assert claimed is not None
@@ -785,7 +799,7 @@ class TestSubmitLifecycle:
         )
         engines = _stub_engines()
         engines.detector = _SlowDetector([_face()])
-        workers = _Workers(store, engines, config)
+        workers = Workers(store, engines, config)
         store.submit("job", _tiny_image_bytes(), ["face"])
         claimed = store.claim()
         assert claimed is not None
@@ -1192,61 +1206,6 @@ class TestCrop:
             assert detector.observed == [True]
 
 
-class TestPrintedTexts:
-    """The visual-zone filter must drop code-strip lines, keep everything else."""
-
-    def _line(self, text: str, y: int = 0) -> OCRText:
-        return OCRText(bbox=(0, y, 10, 10), text=text, confidence=0.9)
-
-    def test_drops_mrz_lines(self) -> None:
-        lines = [
-            self._line("I<NLDSPECI20142999999990<<<<<8", y=0),
-            self._line("6503101F2403096NLD<<<<<<<<<<<8", y=30),
-            self._line("DE<BRUIJN<<WILLEKE<LISELOTTE<<", y=60),
-        ]
-        assert _printed_texts(lines) == []
-
-    def test_keeps_visual_zone_lines(self) -> None:
-        lines = [
-            self._line("SPECI2014"),
-            self._line("999999990"),
-            self._line("De Bruijn"),
-            self._line("10 MAA/MAR 1965"),
-            self._line("IDENTITY CARD"),
-        ]
-        assert _printed_texts(lines) == lines
-
-    def test_keeps_short_alnum_runs(self) -> None:
-        # 9 chars of digits is a printed field, not a 30-char code strip.
-        assert [t.text for t in _printed_texts([self._line("999999990")])] == [
-            "999999990"
-        ]
-
-    def test_keeps_long_printed_identifier(self) -> None:
-        line = self._line("ABCDEFGHIJKLMNOP")
-        assert _printed_texts([line]) == [line]
-
-    def test_keeps_document_heading(self) -> None:
-        line = self._line("PERSONALAUSWEIS")
-        assert _printed_texts([line]) == [line]
-
-    def test_drops_mrz_lines_with_ocr_spaces(self) -> None:
-        lines = [
-            self._line("I<NLD SPECI20142999999990<<<<<8", y=0),
-            self._line("6503101F2403096NLD<<<<<<<<<<<8", y=30),
-            self._line("DE<BRUIJN<<WILLEKE<LISELOTTE<<", y=60),
-        ]
-        assert _printed_texts(lines) == []
-
-    def test_keeps_grouped_printed_serial_at_mrz_length(self) -> None:
-        line = self._line("ABCDEFGHIJKLMNOPQRSTUVWXYZ 1234")
-        assert _printed_texts([line]) == [line]
-
-    def test_keeps_incomplete_mrz_candidate(self) -> None:
-        line = self._line("I<NLDSPECI20142999999990<<<<<8")
-        assert _printed_texts([line]) == [line]
-
-
 class TestStructuredJob:
     def test_structured_section_returns_record(self) -> None:
         engines = _stub_engines()
@@ -1485,6 +1444,42 @@ class TestLiveness:
                 files=_frames(),
             )
         assert response.status_code == 400
+
+    def test_challenge_store_down_fails_closed_503(self) -> None:
+        """An unreachable challenge store must never verify anything:
+        both liveness routes return 503, not 410 or 200."""
+
+        class _BrokenChallengeStore:
+            def issue(self) -> Any:
+                raise redis.ConnectionError("Redis is down")
+
+            def consume(self, challenge_id: str) -> Any:
+                raise redis.ConnectionError("Redis is down")
+
+        app = create_app(
+            store=MemoryJobStore(),
+            engines=_stub_engines(),
+            challenges=_BrokenChallengeStore(),  # type: ignore[arg-type]
+        )
+        with TestClient(app) as client:
+            assert client.post(f"{_API}/liveness/challenge").status_code == 503
+            response = client.post(
+                f"{_API}/liveness/session",
+                data={"challenge_id": "any"},
+                files=_frames(),
+            )
+            assert response.status_code == 503
+
+    def test_challenges_are_shared_across_store_instances(self) -> None:
+        """Challenges live in Redis, so the replica that issues a
+        challenge and the one that consumes it may differ — the
+        single-process assumption of an in-RAM store must not return."""
+        shared = fakeredis.FakeRedis(decode_responses=True)
+        issuing, consuming = ChallengeStore(shared), ChallengeStore(shared)
+        challenge_id, action = issuing.issue()
+        assert consuming.consume(challenge_id) == action
+        assert issuing.consume(challenge_id) is None
+        assert consuming.consume(challenge_id) is None
 
 
 class TestAntiSpoofJob:
@@ -1744,12 +1739,6 @@ class TestVerify:
         engines = _stub_engines(verification=FaceVerificationError("alignment failed"))
         with _client(store=MemoryJobStore(), engines=engines) as client:
             assert self._verify(client).status_code == 422
-
-    def test_pin_prefers_contained_face_over_large_peripheral_face(self) -> None:
-        contained = Face(bbox=(10, 10, 10, 10), confidence=0.9)
-        peripheral = Face(bbox=(90, 0, 100, 100), confidence=0.8)
-        selected = _pick_face([contained, peripheral], (0, 0, 100, 100), "image1")
-        assert selected is contained
 
     def test_pinned_bbox_selects_overlapping_face(self) -> None:
         engines = _stub_engines(faces=[_face(), _ghost_face()])

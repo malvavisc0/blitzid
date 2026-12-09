@@ -27,7 +27,7 @@ from blitzid.face._sface import (
     similarity_transform,
 )
 from blitzid.face.detector import FaceDetectorDNN
-from blitzid.face.verifier import DEFAULT_THRESHOLD, FaceVerifier
+from blitzid.face.verifier import DEFAULT_THRESHOLD, FaceVerifier, pick_face
 
 _FIXTURE_DIR = Path(__file__).resolve().parents[1] / "images"
 _SPECIMEN = _FIXTURE_DIR / "bub_der_personalausweis_kopie.jpg"
@@ -302,3 +302,35 @@ class TestModelDirResolution:
             match=re.escape(str(tmp_path / SFACE_MODEL_FILENAME)),
         ):
             FaceVerifier(detector=detector, allow_downloads=False)
+
+
+class TestPickFace:
+    def _face(self, bbox: tuple[int, int, int, int], confidence: float) -> Face:
+        return Face(
+            bbox=bbox,
+            confidence=confidence,
+            landmarks=((1, 2), (3, 4), (5, 6), (7, 8), (9, 10)),
+        )
+
+    def test_pin_prefers_contained_face_over_large_peripheral_face(self) -> None:
+        contained = self._face((10, 10, 10, 10), 0.9)
+        peripheral = self._face((90, 0, 100, 100), 0.8)
+        selected = pick_face([contained, peripheral], (0, 0, 100, 100), label="image1")
+        assert selected is contained
+
+    def test_unpinned_returns_highest_confidence(self) -> None:
+        best = self._face((10, 10, 60, 60), 0.9)
+        other = self._face((200, 200, 30, 30), 0.6)
+        assert pick_face([other, best]) is best
+
+    def test_no_face_raises_with_label(self) -> None:
+        with pytest.raises(FaceVerificationError, match="No face detected in image1"):
+            pick_face([], label="image1")
+
+    def test_pinned_region_without_face_raises(self) -> None:
+        faces = [self._face((10, 10, 60, 60), 0.9)]
+        with pytest.raises(
+            FaceVerificationError,
+            match="No face found in the pinned region of image2",
+        ):
+            pick_face(faces, (500, 500, 10, 10), label="image2")

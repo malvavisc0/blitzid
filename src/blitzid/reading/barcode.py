@@ -105,6 +105,19 @@ class BarcodeRecord:
     extra_tags: Mapping[str, str]
     symbology: str | None = None
 
+    def to_dict(self) -> dict[str, Any]:
+        """A JSON-safe mapping of this record (dates as ISO 8601 strings).
+
+        ``asdict`` mirrors the record's fields so a new field appears
+        in serialized output automatically, but it deep-copies every
+        value and cannot copy the frozen ``extra_tags`` mapping, so
+        the record is rebuilt with a plain dict first.
+        """
+        body = asdict(replace(self, extra_tags=dict(self.extra_tags)))
+        for name in ("birth_date", "issue_date", "expiry_date"):
+            body[name] = getattr(self, name).isoformat()
+        return body
+
 
 @dataclass(frozen=True)
 class _Subfile:
@@ -308,22 +321,6 @@ def _parse_aamva(text: str) -> BarcodeRecord:
         height=_optional(primary, "DAU"),
         extra_tags=extra,
     )
-
-
-def _record_dict(record: BarcodeRecord) -> dict[str, Any]:
-    """The JSON-safe section body for one :class:`BarcodeRecord`.
-
-    ``asdict`` mirrors the record's fields so a new field appears in
-    the API automatically, but it deep-copies every value and cannot
-    copy the frozen ``extra_tags`` mapping, so the record is rebuilt
-    with a plain dict first. Only the JSON-unfriendly dates are
-    converted here.
-    """
-    body = asdict(replace(record, extra_tags=dict(record.extra_tags)))
-    body["birth_date"] = record.birth_date.isoformat()
-    body["issue_date"] = record.issue_date.isoformat()
-    body["expiry_date"] = record.expiry_date.isoformat()
-    return body
 
 
 def _load_zxingcpp() -> Any:

@@ -400,7 +400,10 @@ It also returns `version` from the installed `blitzid` package and `revision`
 from the image's `BLITZID_BUILD_REVISION` build argument (the Git commit SHA in
 release images, `null` when unspecified). OpenAPI reports the same package
 version. Engine flags indicate initialization, not an inference or LLM
-connectivity check.
+connectivity check. On the hosted API, the flags, job counts, `revision`,
+`redis`, and `auth` fields are visible only with a valid API key
+(quota-free); anonymous callers get `status` and `version` with the status
+code still carrying the verdict.
 
 Privacy: after HTTP parsing, job payloads and results live in RAM. They
 are stored as raw image bytes (never base64-inflated), Redis runs with
@@ -412,7 +415,8 @@ by the upload cap times the queue and TTL windows. Knobs live in
 [`.env.example`](.env.example) (`BLITZID_API_REDIS_URL`,
 `BLITZID_API_MAX_UPLOAD_MB`, `BLITZID_API_JOB_TTL_SECONDS`,
 `BLITZID_API_MAX_QUEUED_JOBS`, `BLITZID_API_MAX_CONCURRENT_JOBS`,
-`BLITZID_API_JOB_LEASE_SECONDS`, `BLITZID_API_CROP_ALLOW_DOWNLOADS`). Every `v*` tag push publishes
+`BLITZID_API_JOB_LEASE_SECONDS`, `BLITZID_API_CROP_ALLOW_DOWNLOADS`,
+`BLITZID_API_AUTH_LOOKUP_LIMIT_PER_MINUTE`). Every `v*` tag push publishes
 `ghcr.io/malvavisc0/blitzid` (amd64), gated on the full CI gate plus a
 compose smoke test. The GHCR package is public.
 
@@ -549,6 +553,18 @@ selfie = detector.detect_face_landmarks("selfie.jpg")
 result = verifier.verify_faces("id_card.jpg", faces[0], "selfie.jpg", selfie[0])
 ```
 
+### `pick_face`
+
+Defined in [`face/verifier.py`](src/blitzid/face/verifier.py). The
+face-selection policy shared by `FaceVerifier` and the API: with no pin,
+the highest-confidence face wins; with an `x,y,w,h` pin, the face
+covering the most of the pinned region wins (coverage before IoU, so a
+large peripheral face cannot outweigh a contained one).
+
+| Function | Description |
+|---|---|
+| `pick_face(faces, pinned=None, *, label="image")` | Returns the selected `Face`; raises `FaceVerificationError` when no face exists or none overlaps the pin |
+
 ### `RapidOCRReader`
 
 Defined in [`reading/ocr.py`](src/blitzid/reading/ocr.py).
@@ -578,6 +594,7 @@ Compares one document's two data copies and its portrait photo.
 | Method | Description |
 |---|---|
 | `cross_check(structured, mrz, photo=None, today=None)` | Returns a `ConsistencyReport` of per-field verdicts |
+| `document_photo(attributes)` | The document portrait's `FaceAttributes` (its highest-confidence face) for `cross_check`'s `photo`; None when no face was found |
 
 **`ConsistencyReport`** — frozen dataclass: `comparisons` (printed
 text vs code strip, one `FieldComparison` per field), `photo_comparisons`
@@ -604,6 +621,26 @@ Treat it as an advisory layer: it catches printed and screen photos of
 still images, not video replay of a moving person and not generated
 faces. The `/v1/liveness/challenge` + `/v1/liveness/session` block is
 the gate; this is the second opinion.
+
+### `verify_action`
+
+Defined in [`face/_motion.py`](src/blitzid/face/_motion.py).
+Challenge-response liveness: verifies one randomized action actually
+happened across three detected faces, from the five-point landmarks and
+box alone. `turn_head` moves the nose along the eye axis, `smile`
+widens the mouth relative to the eye gap, `move_closer` grows the face.
+All measurements are normalized by the inter-eye distance
+(scale-independent) and mirror-safe. Pure geometry: no models, no I/O.
+
+| Symbol | Description |
+|---|---|
+| `verify_action(action, faces)` | Returns a `MotionEvidence`; raises `BlitzIDError` unless *faces* holds exactly three |
+| `LivenessAction` | Literal of `"turn_head"`, `"smile"`, `"move_closer"` |
+| `LIVENESS_ACTIONS` | The action tuple a challenge may pick from |
+
+**`MotionEvidence`** — frozen dataclass: `verified` (bool), `nose_shift`
+(nose travel in eye-gap units), `mouth_ratio_change` (relative mouth
+widening), `size_ratio` (face height of the last frame over the first).
 
 ### `FaceAttributeReader`
 
@@ -638,6 +675,12 @@ and a zone that fails raises `MRZError`.
 | `read(image_input)` | Returns an `MRZRecord` |
 | `parse(lines)` | Parses an `MRZRecord` from already-read `OCRText` lines (no second OCR pass) |
 
+**`printed_lines(lines)`** — function: keeps the visual-zone OCR
+lines, excluding only a validated code-strip group (shape matching
+alone would drop grouped printed serials and headings). Use it to keep
+a machine-readable zone out of printed-text processing such as the
+structured-extraction prompt.
+
 **`MRZRecord`** — frozen dataclass: `mrz_type`, `document_code`,
 `issuer`, `document_number`, `birth_date` (YYMMDD), `sex` (`M`/`F`/`X`),
 `expiry_date` (YYMMDD), `nationality`, `surname`, `given_names`,
@@ -671,7 +714,8 @@ identification number), `aamva_version` (AAMVA version, `"02"`–`"14"`),
 (`"M"`/`"F"`/`"X"`), `license_number`, `height` (with its unit, or
 None), `extra_tags` (every un-mapped element kept raw, jurisdiction
 `Z..` extras included), and `symbology` (the decoded barcode symbology,
-stamped by the reader).
+stamped by the reader). `to_dict()` returns a JSON-safe mapping
+(dates as ISO 8601 strings).
 
 ```python
 from blitzid import BarcodeReader
@@ -740,6 +784,14 @@ expected (TD1 MRZ lives there), without a detector the check is `n/a`.
 The optional `detector_lock` argument serializes that check when the
 detector instance is shared across threads (the API passes its
 per-engine lock).
+
+### `crop_with_padding`
+
+Defined in [`_image.py`](src/blitzid/_image.py). A pure utility:
+`crop_with_padding(img, bbox, padding)` crops an `(x, y, w, h)` box
+with relative padding (a fraction of the box's width and height) on
+each side, clipped to the image bounds. The API's face-evidence crops
+use `0.2`.
 
 ### Exceptions
 

@@ -33,6 +33,7 @@ from request threads and worker threads concurrently.
 
 from __future__ import annotations
 
+import importlib
 import logging
 import threading
 from collections.abc import Iterator, Mapping
@@ -190,10 +191,14 @@ class PostgresActivitySink:
     """
 
     def __init__(self, database_url: str) -> None:
-        import importlib
-
-        rows = importlib.import_module("psycopg.rows")
-        pool = importlib.import_module("psycopg_pool")
+        try:
+            rows = importlib.import_module("psycopg.rows")
+            pool = importlib.import_module("psycopg_pool")
+        except ImportError as e:
+            raise BlitzIDError(
+                "activity metrics require psycopg[binary] and psycopg-pool; "
+                "install the blitzid `api` extra"
+            ) from e
 
         self._pool = pool.ConnectionPool(
             database_url,

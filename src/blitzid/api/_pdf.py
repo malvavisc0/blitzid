@@ -53,22 +53,6 @@ def pdf_page_count(data: bytes) -> int:
         document.close()
 
 
-def render_pdf_pages(data: bytes) -> list[np.ndarray]:
-    """Rasterize every page to a 3-channel BGR array.
-
-    Args:
-        data: PDF bytes.
-
-    Returns:
-        One BGR array per page, in page order.
-
-    Raises:
-        ImageError: Same conditions as :func:`pdf_page_count`, or if a
-            page fails to render.
-    """
-    return list(iter_pdf_pages(data))
-
-
 def iter_pdf_pages(data: bytes) -> Generator[np.ndarray, None, None]:
     """Yield rendered pages one at a time so callers can release memory.
 

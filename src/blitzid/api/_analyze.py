@@ -20,21 +20,15 @@ import numpy as np
 from blitzid._image import crop_with_padding
 from blitzid.api._pdf import is_pdf_bytes, iter_pdf_pages
 from blitzid.api._upload import decode_image_bytes, dims_within_bounds, encode_jpeg_b64
-from blitzid.exceptions import BlitzIDError, ModelError, MRZError
+from blitzid.exceptions import BlitzIDError, ModelError
 from blitzid.face._antispoof import AntiSpoofReader
 from blitzid.face._attributes import FaceAttributeReader, FaceAttributes
 from blitzid.face._face import Face
 from blitzid.face.detector import FaceDetectorDNN
 from blitzid.face.verifier import FaceVerifier
-from blitzid.reading.barcode import BarcodeReader, _record_dict
-from blitzid.reading.consistency import cross_check
-from blitzid.reading.mrz import (
-    MRZReader,
-    MRZRecord,
-    _normalize_mrz_line,
-    _parse,
-    _select_mrz_lines,
-)
+from blitzid.reading.barcode import BarcodeReader
+from blitzid.reading.consistency import cross_check, document_photo
+from blitzid.reading.mrz import MRZReader, MRZRecord, printed_lines
 from blitzid.reading.ocr import OCRText, RapidOCRReader
 from blitzid.reading.structurize import StructuredOCR, StructuredOCRReader
 
@@ -226,31 +220,11 @@ def _read_structured(
         )
 
     def _load() -> StructuredOCR:
-        texts = _printed_texts(_read_texts(img, engines, memo))
+        texts = printed_lines(_read_texts(img, engines, memo))
         with engines.structured_lock:
             return reader.read(texts)
 
     return _memoized(memo, "structured", _load)
-
-
-def _printed_texts(texts: list[OCRText]) -> list[OCRText]:
-    """Keep visual-zone lines, excluding only a validated code-strip group.
-
-    Shape matching alone can discard grouped printed serials and headings.
-    Feeding a validated MRZ to the visual-zone LLM, however, makes the
-    model glue code-strip values into printed fields.
-    """
-    machine_lines: set[str] = set()
-    for lines in _select_mrz_lines(texts):
-        try:
-            _parse(lines)
-        except MRZError:
-            continue
-        machine_lines.update(lines)
-        break
-    return [
-        text for text in texts if _normalize_mrz_line(text.text) not in machine_lines
-    ]
 
 
 def _run_face(
@@ -309,7 +283,7 @@ def _run_barcode(
     reader = engines.barcode_reader
     if reader is None:
         raise ModelError("barcode analysis requires the initialized zxing-cpp engine")
-    return {"record": _record_dict(reader.read(img))}
+    return {"record": reader.read(img).to_dict()}
 
 
 def _run_structured(
@@ -334,9 +308,7 @@ def _run_consistency(
         )
     photo = None
     if engines.attribute_reader is not None:
-        attributes = _read_attributes(img, engines, memo)
-        if attributes:
-            photo = max(attributes, key=lambda item: item.confidence)
+        photo = document_photo(_read_attributes(img, engines, memo))
     report = cross_check(
         _read_structured(img, engines, memo),
         _read_mrz(img, engines, memo),

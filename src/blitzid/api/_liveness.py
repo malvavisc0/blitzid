@@ -1,53 +1,70 @@
-"""Short-lived liveness challenges (claim-once, RAM only).
+"""Short-lived liveness challenges (claim-once, Redis-backed).
 
 A challenge is one random action with a one-use id. The session
 endpoint consumes it before checking anything, so a response can never
-be replayed for a second signup. Challenges live in process memory:
-the server runs one process (threads inside), and they are 120-second
-ceremonies, not records.
+be replayed for a second signup. Challenges live in Redis so every
+replica behind a load balancer sees the same store — an in-process
+dict would tie a session to the replica that issued its challenge.
+
+``consume`` claims the challenge atomically (``GET`` + ``DELETE`` in
+one transaction), so two concurrent session posts cannot both win; a
+store failure fails closed — liveness is a security decision, and an
+unreachable store must not verify anything.
 """
 
 from __future__ import annotations
 
 import secrets
-import threading
-import time
 import uuid
 
-from blitzid.face._motion import LivenessAction
+import redis
+
+from blitzid.face._motion import LIVENESS_ACTIONS, LivenessAction
 
 __all__ = ["ChallengeStore"]
 
-_ACTIONS: tuple[LivenessAction, ...] = ("turn_head", "smile", "move_closer")
 _CHALLENGE_TTL = 120.0
+_CHALLENGE_PREFIX = "blitzid:challenge:"
 
 
 class ChallengeStore:
-    """Issues and consumes one-use, 120-second liveness challenges."""
+    """Issues and consumes one-use, 120-second liveness challenges.
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._open: dict[str, tuple[LivenessAction, float]] = {}
+    Thread-safe: all state lives in Redis and every claim is one
+    atomic transaction.
+    """
+
+    def __init__(
+        self, client: redis.Redis, ttl_seconds: float = _CHALLENGE_TTL
+    ) -> None:
+        self._redis = client
+        self._ttl = ttl_seconds
+
+    @classmethod
+    def from_url(cls, url: str, ttl_seconds: float = _CHALLENGE_TTL) -> ChallengeStore:
+        """Build a store from a Redis URL (``redis://host:port/db``)."""
+        return cls(redis.Redis.from_url(url, decode_responses=True), ttl_seconds)
 
     def issue(self) -> tuple[str, LivenessAction]:
-        """Issue a fresh challenge, returning its id and action."""
+        """Issue a fresh challenge, returning its id and action.
+
+        Raises:
+            redis.RedisError: If the store is unreachable.
+        """
         challenge_id = uuid.uuid4().hex
-        action = _ACTIONS[secrets.randbelow(len(_ACTIONS))]
-        with self._lock:
-            self._sweep()
-            self._open[challenge_id] = (action, time.monotonic() + _CHALLENGE_TTL)
+        action = LIVENESS_ACTIONS[secrets.randbelow(len(LIVENESS_ACTIONS))]
+        self._redis.set(_CHALLENGE_PREFIX + challenge_id, action, ex=int(self._ttl))
         return challenge_id, action
 
     def consume(self, challenge_id: str) -> LivenessAction | None:
-        """Claim one challenge, or None when unknown, used, or expired."""
-        with self._lock:
-            self._sweep()
-            entry = self._open.pop(challenge_id, None)
-        return entry[0] if entry else None
+        """Claim one challenge, or None when unknown, used, or expired.
 
-    def _sweep(self) -> None:
-        """Drop expired challenges (call with the lock held)."""
-        now = time.monotonic()
-        stale = [key for key, (_, due) in self._open.items() if due <= now]
-        for key in stale:
-            del self._open[key]
+        Raises:
+            redis.RedisError: If the store is unreachable.
+        """
+        key = _CHALLENGE_PREFIX + challenge_id
+        pipe = self._redis.pipeline(transaction=True)
+        pipe.get(key)
+        pipe.delete(key)
+        action = pipe.execute()[0]
+        return action if action in LIVENESS_ACTIONS else None

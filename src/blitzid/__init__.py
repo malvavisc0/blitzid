@@ -7,6 +7,11 @@ Public API
 - ``DetectionMetrics`` — metrics dataclass returned by ``detect_face_with_metrics``.
 - ``FaceVerifier`` — the SFace-based 1:1 face verifier.
 - ``VerificationResult`` — verification outcome (verdict, similarity, threshold).
+- ``pick_face`` — face-selection policy: best overlap with a pinned
+  box, else highest confidence.
+- ``verify_action``, ``LivenessAction``, ``MotionEvidence``,
+  ``LIVENESS_ACTIONS`` — challenge-response liveness verification over
+  three detected faces.
 - ``FaceAttributeReader`` — age group, gender, and race per face.
 - ``FaceAttributes`` — one face's predicted attributes.
 - ``AntiSpoofReader`` — passive live-vs-spoof scores per face.
@@ -15,22 +20,30 @@ Public API
 - ``OCRText`` — recognized text line (bbox, text, confidence).
 - ``MRZReader`` — the ICAO 9303 machine-readable zone reader.
 - ``MRZRecord`` — parsed MRZ fields.
+- ``printed_lines`` — visual-zone OCR lines with a validated MRZ code
+  strip excluded.
 - ``BarcodeReader`` — the AAMVA PDF417 driver's-license reader
   (core).
-- ``BarcodeRecord`` — parsed AAMVA payload fields.
+- ``BarcodeRecord`` — parsed AAMVA payload fields (``to_dict`` gives a
+  JSON-safe mapping).
 - ``StructuredOCRReader`` — LLM-backed structured output from OCR lines
   (core).
 - ``StructuredOCR``, ``ExtractedField`` — structured-output schemas.
 - ``cross_check`` — field-by-field comparison of the printed fields
   against the machine-readable zone and the portrait photo.
+- ``document_photo`` — the document portrait's attributes (its
+  highest-confidence face).
 - ``ConsistencyReport``, ``FieldComparison``, ``PhotoComparison`` —
   consistency records.
 - ``DocumentCropper`` — document localization, perspective crop, and QC.
 - ``QualityReport`` — document crop quality-check verdict.
+- ``crop_with_padding`` — crop an ``(x, y, w, h)`` box with relative
+  padding, clipped to the image.
 - ``BlitzIDError``, ``ModelError``, ``ImageError``, ``MRZError``,
   ``BarcodeError``, ``FaceVerificationError`` — exception hierarchy.
 """
 
+from blitzid._image import crop_with_padding
 from blitzid.exceptions import (
     BarcodeError,
     BlitzIDError,
@@ -42,17 +55,24 @@ from blitzid.exceptions import (
 from blitzid.face._antispoof import AntiSpoofReader, AntiSpoofResult
 from blitzid.face._attributes import FaceAttributeReader, FaceAttributes
 from blitzid.face._face import DetectionMetrics, Face, VerificationResult
+from blitzid.face._motion import (
+    LIVENESS_ACTIONS,
+    LivenessAction,
+    MotionEvidence,
+    verify_action,
+)
 from blitzid.face.detector import FaceDetectorDNN
-from blitzid.face.verifier import FaceVerifier
+from blitzid.face.verifier import FaceVerifier, pick_face
 from blitzid.reading.barcode import BarcodeReader, BarcodeRecord
 from blitzid.reading.consistency import (
     ConsistencyReport,
     FieldComparison,
     PhotoComparison,
     cross_check,
+    document_photo,
 )
 from blitzid.reading.document import DocumentCropper, QualityReport
-from blitzid.reading.mrz import MRZReader, MRZRecord
+from blitzid.reading.mrz import MRZReader, MRZRecord, printed_lines
 from blitzid.reading.ocr import OCRText, RapidOCRReader
 from blitzid.reading.structurize import (
     ExtractedField,
@@ -67,6 +87,7 @@ ImageProcessingError = ImageError
 InvalidParameterError = BlitzIDError
 
 __all__ = [
+    "LIVENESS_ACTIONS",
     "AntiSpoofReader",
     "AntiSpoofResult",
     "BarcodeError",
@@ -89,11 +110,13 @@ __all__ = [
     "ImageLoadError",
     "ImageProcessingError",
     "InvalidParameterError",
+    "LivenessAction",
     "MRZError",
     "MRZReader",
     "MRZRecord",
     "ModelDownloadError",
     "ModelError",
+    "MotionEvidence",
     "OCRText",
     "PhotoComparison",
     "QualityReport",
@@ -101,5 +124,10 @@ __all__ = [
     "StructuredOCR",
     "StructuredOCRReader",
     "VerificationResult",
+    "crop_with_padding",
     "cross_check",
+    "document_photo",
+    "pick_face",
+    "printed_lines",
+    "verify_action",
 ]

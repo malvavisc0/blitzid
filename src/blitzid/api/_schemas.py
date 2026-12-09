@@ -99,19 +99,37 @@ class VerifyResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """Health response with package/build identity and engine/Redis/job state."""
+    """Health response with package/build identity and engine/Redis/job state.
+
+    ``revision``, ``models``, ``redis``, ``jobs``, and ``auth`` are
+    None for anonymous callers when hosted key auth is enabled — the
+    details are visible to a valid key or in auth-disabled
+    (self-hosted) deployments only.
+    """
 
     status: str = Field(description="`ok`, or `degraded` when Redis is down.")
     version: str = Field(description="Running package version.")
-    revision: str | None = Field(description="Build revision, when set.")
-    models: dict[str, bool] = Field(description="Per-analysis engine availability.")
-    redis: bool = Field(description="Whether the job store is reachable.")
-    jobs: dict[str, int] = Field(description="Job counts by state.")
+    revision: str | None = Field(
+        default=None,
+        description="Build revision, when set and visible to this caller.",
+    )
+    models: dict[str, bool] | None = Field(
+        default=None,
+        description="Per-analysis engine availability, or null when hidden.",
+    )
+    redis: bool | None = Field(
+        default=None,
+        description="Whether the job store is reachable, or null when hidden.",
+    )
+    jobs: dict[str, int] | None = Field(
+        default=None,
+        description="Job counts by state, or null when hidden.",
+    )
     auth: bool | None = Field(
         default=None,
         description=(
             "Whether hosted key auth is ready; null when auth is disabled "
-            "(self-hosted)."
+            "(self-hosted) or the details are hidden from this caller."
         ),
     )
 

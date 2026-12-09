@@ -13,6 +13,7 @@ from blitzid import (
     MRZRecord,
     StructuredOCR,
     cross_check,
+    document_photo,
 )
 
 _TODAY = date(2026, 10, 1)
@@ -289,3 +290,22 @@ class TestPhotoCrossCheck:
         age = report.photo_comparisons[0]
         assert age.verdict == "match"
         assert age.document_value == "61"
+
+
+class TestDocumentPhoto:
+    def test_picks_the_highest_confidence_face(self) -> None:
+        portrait = _photo()
+        stray = FaceAttributes(
+            bbox=(90, 90, 5, 5),
+            confidence=0.4,
+            age="0-9",
+            gender="Male",
+            race="White",
+            age_confidence=0.5,
+            gender_confidence=0.5,
+            race_confidence=0.5,
+        )
+        assert document_photo([stray, portrait]) is portrait
+
+    def test_no_faces_yield_none(self) -> None:
+        assert document_photo([]) is None

@@ -171,6 +171,13 @@ Checklist:
   face to verify).
 - Raise the most specific package error. Never raise bare `Exception` or leak
   OpenCV/onnxruntime/pydantic errors.
+- Third-party exception text may embed untrusted input (OCR text, document
+  fields) — never put `str(exc)` into messages or logs where that input can
+  flow; pass on the exception type only and keep the cause via `raise ...
+  from exc`.
+- The HTTP API's `SaasError` (`src/blitzid/api/_auth.py`) is the deliberate
+  exception to the hierarchy rule: it is a structured, JSON-mapped response
+  error that never escapes the `api` package.
 - Catch only exceptions you can handle; chain with `raise ... from exc`. Keep
   `try` blocks minimal. No silent `except: pass`.
 - Messages state what failed and what to do next (fix input, install extra,
@@ -263,20 +270,29 @@ Checklist:
 - Public surfaces:
   - Face: `detect_face`, `detect_face_landmarks`, `detect_face_with_metrics`,
     `extract_faces`, `visualize_detections`, `detect_faces_batch`,
-    `FaceVerifier`. Landmarks follow YuNet order (right eye, left eye, nose
-    tip, right mouth corner, left mouth corner).
+    `FaceVerifier`, `pick_face` (face-selection policy), `FaceAttributeReader`,
+    `AntiSpoofReader`, and liveness (`verify_action`, `LivenessAction`,
+    `MotionEvidence`, `LIVENESS_ACTIONS`). Landmarks follow YuNet order
+    (right eye, left eye, nose tip, right mouth corner, left mouth corner).
   - OCR: `RapidOCRReader.read()` → `OCRText` records. One engine (RapidOCR on
     onnxruntime CPU), lazy-imported from the core dependencies.
-  - MRZ: `MRZReader.read()` → `MRZRecord`.
-  - Barcode: `BarcodeReader.read()` → `BarcodeRecord`. The zxing-cpp decoder
+  - MRZ: `MRZReader.read()` → `MRZRecord`; `printed_lines` filters a
+    validated code strip out of OCR lines.
+  - Barcode: `BarcodeReader.read()` → `BarcodeRecord` (with `to_dict()` for
+    a JSON-safe mapping). The zxing-cpp decoder
     is core; the parser validates the AAMVA header's subfile
     offsets/lengths/count, gates mandatory fields per edition-pinned tag maps,
     keeps unknown tags raw in `extra_tags`, and raises `BarcodeError` naming
     the offending field.
-  - Consistency: `cross_check` → `ConsistencyReport`.
+  - Consistency: `cross_check` → `ConsistencyReport`;
+    `document_photo` selects the portrait's attributes.
   - Document: `DocumentCropper.crop()` → `(crop, QualityReport)`; a
     classical pass for the fast path, with DocAligner LC100 as the
     default fallback when no plausible quad is found.
+  - Utilities: `crop_with_padding`.
+- The API package is a transport layer, not a domain: analysis and
+  selection rules live in the `face`/`reading` packages and are imported
+  from there (never from their private `_` helpers).
 
 ## Domain conventions
 

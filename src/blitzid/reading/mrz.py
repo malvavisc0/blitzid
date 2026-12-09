@@ -28,7 +28,7 @@ from blitzid._image import ImageInput
 from blitzid.exceptions import MRZError
 from blitzid.reading.ocr import OCRText, RapidOCRReader
 
-__all__ = ["MRZReader", "MRZRecord"]
+__all__ = ["MRZReader", "MRZRecord", "printed_lines"]
 
 _CHARSET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<")
 _LETTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -265,6 +265,35 @@ def _read_mrz(texts: list[OCRText]) -> MRZRecord:
     if errors:
         raise MRZError(f"no valid MRZ: {'; '.join(errors)}")
     raise MRZError("no MRZ found among OCR text lines")
+
+
+def printed_lines(texts: Sequence[OCRText]) -> list[OCRText]:
+    """Keep the visual-zone lines, excluding only a validated code strip.
+
+    Shape matching alone would discard grouped printed serials and
+    headings, so lines are dropped only when they belong to an MRZ
+    candidate group that actually validates. Use this to keep a
+    validated machine-readable zone out of printed-text processing
+    (e.g. the structured-extraction prompt, where code-strip values
+    would be glued into printed fields).
+
+    Args:
+        texts: Text lines as returned by :meth:`RapidOCRReader.read`.
+
+    Returns:
+        The lines that are not part of the validated code strip.
+    """
+    machine_lines: set[str] = set()
+    for lines in _select_mrz_lines(list(texts)):
+        try:
+            _parse(lines)
+        except MRZError:
+            continue
+        machine_lines.update(lines)
+        break
+    return [
+        text for text in texts if _normalize_mrz_line(text.text) not in machine_lines
+    ]
 
 
 def _parse(lines: Sequence[str]) -> MRZRecord:

@@ -245,6 +245,37 @@ class TestRead:
         with pytest.raises(BlitzIDError, match="kind must be one of"):
             reader.read([], kind="personalausweis")  # type: ignore[arg-type]
 
+    def test_endpoint_failure_message_carries_no_document_data(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Third-party errors can embed OCR output (names, document
+        numbers), so the ModelError must carry only the category —
+        never the exception text or the endpoint URL."""
+        reader = StructuredOCRReader(log_level=logging.WARNING)
+
+        async def leaky(prompt: str, kind: str, today: date) -> Extraction:
+            raise ValidationError.from_exception_data(
+                "Extraction",
+                [
+                    {
+                        "type": "missing",
+                        "loc": ("fields", 0, "value"),
+                        "input": "SPECIMEN/JANE DOE/1234567890",
+                    }
+                ],
+            )
+
+        monkeypatch.setattr(reader, "_extract", leaky)
+        texts = [OCRText(bbox=(0, 0, 10, 10), text="ID", confidence=0.9)]
+        with pytest.raises(BlitzIDError) as exc:
+            reader.read(texts)
+        message = str(exc.value)
+        assert "structured extraction failed" in message
+        assert "BLITZID_LLM_" in message
+        assert "JANE DOE" not in message
+        assert "1234567890" not in message
+        assert "http://127.0.0.1:9" not in message
+
     def test_non_positive_timeout_raises(self) -> None:
         with pytest.raises(BlitzIDError, match="timeout"):
             StructuredOCRReader(timeout=0.0)

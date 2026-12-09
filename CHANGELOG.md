@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-09
+
 ### Added
 
 - `DocumentCropper` now enables a DocAligner LC100 fallback by default

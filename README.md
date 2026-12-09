@@ -179,9 +179,9 @@ verdict.
 **HTTP API and Docker.** The `api` extra adds a FastAPI service: an
 async job queue (Redis, persistence disabled) for
 face/attributes/antispoof/OCR/MRZ/barcode/structured/consistency,
-synchronous `/api/crop` (document QC), `/api/verify` (1:1 face
-comparison), and `/api/liveness/...` (challenge-response liveness), and
-`/api/health` for orchestration.
+synchronous `/v1/crop` (document QC), `/v1/verify` (1:1 face
+comparison), and `/v1/liveness/...` (challenge-response liveness), and
+`/v1/health` for orchestration.
 `docker compose up -d --no-deps api redis` runs it with all weights baked in.
 
 **Inputs.** File paths, NumPy arrays, and PIL Images.
@@ -191,7 +191,7 @@ comparison), and `/api/liveness/...` (challenge-response liveness), and
 The `api` extra (`pip install blitzid[api]`) adds an HTTP service over
 the library: async jobs for the analyses, synchronous document-QC and
 face-verification endpoints, and a health check. Every route lives under
-`/api`. Docker is the primary
+`/v1`. Docker is the primary
 deployment: the image bakes all weights for instant cold start and
 talks to a RAM-only Redis. [`docker-compose.yml`](docker-compose.yml)
 is deploy-ready for Coolify (set the `BLITZID_LLM_*` variables in the
@@ -203,10 +203,10 @@ identity-onboarding guide lives in
 ```bash
 # API only: --no-deps skips the website/Postgres/migrate services.
 docker compose up -d --no-deps api redis
-curl http://localhost:8000/api/health
+curl http://localhost:8000/v1/health
 ```
 
-**POST /api/analyze** submits a job (`multipart/form-data`): an `image`
+**POST /v1/analyze** submits a job (`multipart/form-data`): an `image`
 file (any OpenCV-decodable format, or a PDF of at most 10 pages) and
 `types` (repeated and/or comma-separated: `face`, `attributes`,
 `antispoof`, `ocr`,
@@ -229,11 +229,11 @@ unavailable (`ocr`/`mrz` when the RapidOCR engine failed to start,
 full or Redis is down. Accepted jobs return `202`:
 
 ```bash
-curl -F image=@id.jpg -F types=face,ocr localhost:8000/api/analyze
-# {"job_id": "<uuid>", "status": "queued", "status_url": "/api/jobs/<uuid>"}
+curl -F image=@id.jpg -F types=face,ocr localhost:8000/v1/analyze
+# {"job_id": "<uuid>", "status": "queued", "status_url": "/v1/jobs/<uuid>"}
 ```
 
-**GET /api/jobs/{job_id}** polls: `{"status": "queued"}` / `running`; done
+**GET /v1/jobs/{job_id}** polls: `{"status": "queued"}` / `running`; done
 returns `200` with one section per requested type (`face`,
 `attributes`, `antispoof`, `ocr`,
 `mrz`, `barcode`, `structured`, `consistency`; a failing section carries
@@ -343,7 +343,7 @@ On a US driver's-license back, a `barcode` section looks like this:
 }
 ```
 
-**POST /api/crop** is synchronous document QC. A classical contour pass
+**POST /v1/crop** is synchronous document QC. A classical contour pass
 runs in tens of ms; when it cannot find a plausible quad, DocAligner
 LC100 runs (~40–130 ms on the audit host, including the lazy model
 load). The response is the perspective-corrected canonical crop plus
@@ -355,20 +355,20 @@ are unavailable (production images bake them; set
 `BLITZID_API_CROP_ALLOW_DOWNLOADS=1` for local request-time download):
 
 ```bash
-curl -F image=@id.jpg localhost:8000/api/crop
+curl -F image=@id.jpg localhost:8000/v1/crop
 # {"quad": [...], "crop_base64": "...", "width": 856, "height": 540,
 #  "side": "unknown", "face_found": true, "checks": {...},
 #  "verdict": "pass"}
 ```
 
-The crop is the canonical image to keep and to re-submit to `/api/analyze`
+The crop is the canonical image to keep and to re-submit to `/v1/analyze`
 for cleaner OCR/MRZ.
 
-**POST /api/verify** is synchronous 1:1 face comparison: multipart fields
-`image1` and `image2` (same upload rules as `/api/analyze`) and two
+**POST /v1/verify** is synchronous 1:1 face comparison: multipart fields
+`image1` and `image2` (same upload rules as `/v1/analyze`) and two
 optional knobs — `threshold` (`-1.0`–`1.0`, overriding the service
 default `0.363`) and `face1_bbox` / `face2_bbox` (`x,y,w,h` pinning
-which face to compare, e.g. a box from a prior `/api/analyze` face result;
+which face to compare, e.g. a box from a prior `/v1/analyze` face result;
 handy when a document carries a ghost portrait). Unpinned images use
 the highest-confidence face. The chosen faces are aligned to the
 SFace template and compared by cosine similarity; an image with no
@@ -377,11 +377,11 @@ used: each compared face with its `bbox`, `confidence`, a
 `crop_base64` thumbnail, and `alternatives` listing the candidates
 that were not picked. The verifier (YuNet + SFace weights) loads at
 service startup alongside the other engines and shows as `verify` in
-`/api/health`, so the first call carries no warm-up at the cost of
+`/v1/health`, so the first call carries no warm-up at the cost of
 loading the additional weights in every deployment:
 
 ```bash
-curl -F image1=@id.jpg -F image2=@selfie.jpg localhost:8000/api/verify
+curl -F image1=@id.jpg -F image2=@selfie.jpg localhost:8000/v1/verify
 # {"verified": true, "similarity": 0.71, "threshold": 0.363,
 #  "face1": {"bbox": [49, 94, 85, 114], "confidence": 0.93,
 #            "crop_base64": "/9j/4AAQ…", "alternatives": []},
@@ -390,7 +390,7 @@ curl -F image1=@id.jpg -F image2=@selfie.jpg localhost:8000/api/verify
 #  "processing_time_ms": 42.0, "backend": "OpenCV DNN (SFace)"}
 ```
 
-**GET /api/health** reports engine, Redis, and job availability for
+**GET /v1/health** reports engine, Redis, and job availability for
 container orchestration. It returns `503` when the job store is
 unreachable (the container is unhealthy: it cannot accept or process
 jobs); a missing engine stays `200` with its `models` flag false, since
@@ -463,7 +463,7 @@ behind their own auth proxy or a trusted network boundary. Hosted deployments
 set `BLITZID_API_AUTH_REQUIRED=1` and `BLITZID_SAAS_DATABASE_URL`, which enables
 Bearer keys, plan checks, rate limits, and monthly quotas; the website's
 dashboard creates and rotates those keys. Job status polling
-(`GET /api/jobs/{id}`) is free: it consumes no quota and is not recorded
+(`GET /v1/jobs/{id}`) is free: it consumes no quota and is not recorded
 as usage.
 
 All public symbols are exported from [`blitzid`](src/blitzid/__init__.py).
@@ -602,7 +602,7 @@ use, pinned like the rest).
 the three model scores `live_score`, `paper_score`, `screen_score`.
 Treat it as an advisory layer: it catches printed and screen photos of
 still images, not video replay of a moving person and not generated
-faces. The `/api/liveness/challenge` + `/api/liveness/session` block is
+faces. The `/v1/liveness/challenge` + `/v1/liveness/session` block is
 the gate; this is the second opinion.
 
 ### `FaceAttributeReader`

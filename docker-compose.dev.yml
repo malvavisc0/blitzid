@@ -8,7 +8,7 @@
 # through the environment block below. All names read from .env
 # (compose interpolation and env_file both pick it up).
 #
-# Feature checklist (curl http://localhost:17800/health):
+# Feature checklist (curl http://localhost:17800/v1/health):
 #   face / verify   — always on (weights are baked into the image)
 #   attributes      — always on (FairFace weights are baked in)
 #   antispoof       — always on (MiniFASNet weights are baked in)
@@ -80,7 +80,7 @@ services:
       - ./scripts:/app/scripts
       # Share one weight cache with the host instead of the baked
       # /models. A fresh ./models holds no weights, so the first start
-      # downloads ~260 MB before /health answers (start_period covers it).
+      # downloads ~260 MB before /v1/health answers (start_period covers it).
       - ./models:/models
     depends_on:
       redis:
@@ -93,7 +93,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/v1/health', timeout=3).status == 200 else 1)",
         ]
       interval: 30s
       timeout: 5s

@@ -55,7 +55,12 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- Job status polling (`GET /api/jobs/{job_id}`) consumes no quota and is
+- **Breaking (API):** every HTTP API route now lives under `/v1` instead
+  of `/api` — for example `https://api.blitzid.io/v1/health` and
+  `/v1/analyze`. The `status_url` returned by `POST /v1/analyze` points
+  at `/v1/jobs/{id}`; update clients and container health probes before
+  upgrading.
+- Job status polling (`GET /v1/jobs/{job_id}`) consumes no quota and is
   not recorded as usage: monthly quotas now cover only the endpoints that
   do work (analyze, crop, verify, liveness). Polling stays rate limited.
 - Every response now carries a `Content-Security-Policy`; the docs page's
@@ -89,14 +94,14 @@ All notable changes to this project will be documented in this file.
 
 - Job reads are tenant-scoped when API-key auth is enabled: a job binds
   to the organization resolved by authentication (never a client-supplied
-  header, parameter, or body field), and `GET /api/jobs/{job_id}` from
+  header, parameter, or body field), and `GET /v1/jobs/{job_id}` from
   another organization returns the same `404` as an unknown id — without
   claiming the result or revealing `queued`/`running`/`gone` state.
   Another valid key of the same organization keeps access after key
   rotation. Jobs submitted before owners existed (pre-rollout, or with
   auth off) carry no owner and fail closed (`404`) once auth is enabled;
   drain them before rollout: stop submissions, wait until the `jobs`
-  counts in `/api/health` reach zero, then wait out twice
+  counts in `/v1/health` reach zero, then wait out twice
   `BLITZID_API_JOB_TTL_SECONDS` so stale results expire.
 - Document crop QC accepts ID-1/ID-3 aspect ratios in portrait
   orientation, so vertical US under-21 licenses are not rejected solely
@@ -131,7 +136,7 @@ All notable changes to this project will be documented in this file.
   web image build-arg precedence now matches the image-tag precedence,
   and the Coolify file no longer overrides the image-baked
   `BLITZID_WEB_VERSION`/`BLITZID_BUILD_REVISION` with empty runtime
-  defaults (production `/healthz` and `/api/health` now report the
+  defaults (production `/healthz` and `/v1/health` now report the
   release version and revision again).
 - Docker image builds use BuildKit cache mounts for UV wheels and
   model weights, so code edits no longer re-download every weight set,

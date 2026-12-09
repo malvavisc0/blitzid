@@ -64,21 +64,21 @@
 
               <div class="demo__request" id="panel-request" role="tabpanel" aria-labelledby="tab-request" hidden>
                 <div class="demo__request-bar">
-                  <span>POST /api/analyze</span>
+                  <span>POST /v1/analyze</span>
                   <div class="demo__langs" role="tablist" aria-label="Language" data-tabs hidden>
                     <button type="button" role="tab" id="tab-curl" aria-controls="panel-curl" aria-selected="true">curl</button>
                     <button type="button" role="tab" id="tab-python" aria-controls="panel-python" aria-selected="false" tabindex="-1">python</button>
                     <button type="button" role="tab" id="tab-js" aria-controls="panel-js" aria-selected="false" tabindex="-1">js</button>
                   </div>
                 </div>
-                <pre class="code-block" id="panel-curl" role="tabpanel" aria-labelledby="tab-curl"><span class="tok-cmd">curl</span> https://api.blitzid.io/api/analyze \
+                <pre class="code-block" id="panel-curl" role="tabpanel" aria-labelledby="tab-curl"><span class="tok-cmd">curl</span> https://api.blitzid.io/v1/analyze \
   -H <span class="tok-str">"Authorization: Bearer $BLITZID_API_KEY"</span> \
   -F <span class="tok-str">image=@td3_passport_specimen.jpg</span> \
   -F <span class="tok-str">types=mrz</span></pre>
                 <pre class="code-block" id="panel-python" role="tabpanel" aria-labelledby="tab-python" hidden><span class="tok-key">import</span> requests
 
 response = requests.post(
-    <span class="tok-str">"https://api.blitzid.io/api/analyze"</span>,
+    <span class="tok-str">"https://api.blitzid.io/v1/analyze"</span>,
     headers={<span class="tok-str">"Authorization"</span>: <span class="tok-str">f"Bearer {api_key}"</span>},
     files={<span class="tok-str">"image"</span>: open(<span class="tok-str">"td3_passport_specimen.jpg"</span>, <span class="tok-str">"rb"</span>)},
     data={<span class="tok-str">"types"</span>: <span class="tok-str">"mrz"</span>},
@@ -87,7 +87,7 @@ response = requests.post(
 body.append(<span class="tok-str">"image"</span>, <span class="tok-cmd">await</span> openAsBlob(<span class="tok-str">"td3_passport_specimen.jpg"</span>));
 body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</span>);
 
-<span class="tok-key">const</span> response = <span class="tok-cmd">await</span> fetch(<span class="tok-str">"https://api.blitzid.io/api/analyze"</span>, {
+<span class="tok-key">const</span> response = <span class="tok-cmd">await</span> fetch(<span class="tok-str">"https://api.blitzid.io/v1/analyze"</span>, {
   method: <span class="tok-str">"POST"</span>,
   headers: { Authorization: <span class="tok-str">`Bearer ${api_key}`</span> },
   body,
@@ -195,7 +195,7 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
                 <li>
                   <h3>Upload an image or PDF</h3>
                   <p>
-                    In a multipart POST <code class="inline-code">/api/analyze</code>,
+                    In a multipart POST <code class="inline-code">/v1/analyze</code>,
                     send the file as <code class="inline-code">image</code> and list
                     the analyses in <code class="inline-code">types</code>, for example
                     <code class="inline-code">ocr,barcode</code>.
@@ -247,7 +247,7 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
 
             <div class="code-card">
               <div class="code-card__bar">
-                <span class="code-card__title">GET /api/jobs/{id}</span>
+                <span class="code-card__title">GET /v1/jobs/{id}</span>
                 <span class="code-card__meta">200 OK</span>
                 <button class="copy-button" type="button" data-copy="quickstart-response" hidden>Copy JSON</button>
               </div>
@@ -470,7 +470,7 @@ body.append(<span class="tok-str">"types"</span>, <span class="tok-str">"mrz"</s
         <div class="container final-cta__inner">
           <div>
             <h2 id="cta-title">Try the BlitzID API</h2>
-            <p>POST /api/analyze &rarr; poll &rarr; JSON. Self-host free or use the hosted API.</p>
+            <p>POST /v1/analyze &rarr; poll &rarr; JSON. Self-host free or use the hosted API.</p>
           </div>
           <div class="actions">
             <a class="button button--primary button--lg" href="https://github.com/malvavisc0/blitzid/blob/HEAD/docs/integration.md#run-the-stack">Run it locally</a>

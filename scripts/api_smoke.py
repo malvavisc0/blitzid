@@ -2,9 +2,9 @@
 
 Boots the FastAPI app with real weights (plus the configured LLM
 endpoint for the ``structured`` job) and walks the identity flow over
-the committed document fixtures: ``/api/health``, ``/api/crop``, a synthetic
+the committed document fixtures: ``/v1/health``, ``/v1/crop``, a synthetic
 barcode job, face counts per document type (passport, driver licenses,
-ID card), ``/api/verify`` with and without face pinning (evidence,
+ID card), ``/v1/verify`` with and without face pinning (evidence,
 alternatives, threshold), ``structured`` and ``consistency`` jobs, and
 one full passport job covering picture, OCR, MRZ, structured fields,
 and the code-strip cross-check together. This is a smoke test: it loads
@@ -17,7 +17,7 @@ Run example::
     uv run --env-file .env python scripts/api_smoke.py
 
 Exits non-zero if any endpoint misbehaves. The BLITZID_LLM_* trio must
-be set (the structured engine is checked in ``/api/health``).
+be set (the structured engine is checked in ``/v1/health``).
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ def _upload(path: Path) -> tuple[str, bytes, str]:
 def _poll(client: TestClient, job_id: str) -> dict[str, Any]:
     deadline = time.monotonic() + _JOB_TIMEOUT
     while time.monotonic() < deadline:
-        response = client.get(f"/api/jobs/{job_id}")
+        response = client.get(f"/v1/jobs/{job_id}")
         assert response.status_code == 200, response.text
         body: dict[str, Any] = response.json()
         if body["status"] in ("done", "failed"):
@@ -81,7 +81,7 @@ def _poll(client: TestClient, job_id: str) -> dict[str, Any]:
 
 def _submit_job(client: TestClient, path: Path, types: str) -> dict[str, Any]:
     response = client.post(
-        "/api/analyze", files={"image": _upload(path)}, data={"types": types}
+        "/v1/analyze", files={"image": _upload(path)}, data={"types": types}
     )
     assert response.status_code == 202, response.text
     return _poll(client, response.json()["job_id"])
@@ -95,8 +95,8 @@ def _section(body: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 def _check_health(client: TestClient) -> None:
-    print("— /health —")
-    response = client.get("/api/health")
+    print("— /v1/health —")
+    response = client.get("/v1/health")
     assert response.status_code == 200, response.text
     body = response.json()
     print(f"  models: {body['models']}")
@@ -123,9 +123,9 @@ def _check_health(client: TestClient) -> None:
 
 
 def _check_crop(client: TestClient) -> None:
-    print("— /crop (ID card) —")
+    print("— /v1/crop (ID card) —")
     response = client.post(
-        "/api/crop",
+        "/v1/crop",
         files={"image": _upload(_ID_CARD)},
         data={"side": "front"},
     )
@@ -153,7 +153,7 @@ def _check_barcode_job(client: TestClient) -> None:
     ok, png = cv2.imencode(".png", symbol)
     assert ok, "could not encode barcode image"
     response = client.post(
-        "/api/analyze",
+        "/v1/analyze",
         files={"image": ("barcode.png", png.tobytes(), "image/png")},
         data={"types": "barcode"},
     )
@@ -192,7 +192,7 @@ def _verify(
     data: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     response = client.post(
-        "/api/verify",
+        "/v1/verify",
         files={"image1": _upload(image1), "image2": _upload(image2)},
         data=data,
     )
@@ -201,7 +201,7 @@ def _verify(
 
 
 def _check_verify_auto(client: TestClient) -> None:
-    print("— /verify (passport portrait vs itself) —")
+    print("— /v1/verify (passport portrait vs itself) —")
     body = _verify(client, _PASSPORT, _PASSPORT)
     print(f"  verified={body['verified']} similarity={body['similarity']:.3f}")
     print(
@@ -215,7 +215,7 @@ def _check_verify_auto(client: TestClient) -> None:
 
 
 def _check_verify_pinned(client: TestClient) -> None:
-    print("— /verify (two people from the conference photo, pinned) —")
+    print("— /v1/verify (two people from the conference photo, pinned) —")
     faces = _section(_submit_job(client, _CONFERENCE, "face"), "face")["faces"]
     assert len(faces) >= 2, f"need two faces for the pinning check: {len(faces)}"
     first, second = faces[0]["bbox"], faces[1]["bbox"]
@@ -300,22 +300,22 @@ def _check_liveness_session(
     client: TestClient, files: dict[str, tuple[str, bytes, str]], action: str
 ) -> None:
     """Check geometric motion only; resized stills are not a PAD test."""
-    response = client.post("/api/liveness/challenge")
+    response = client.post("/v1/liveness/challenge")
     assert response.status_code == 200, response.text
     challenge = response.json()
     assert (challenge["action"], challenge["expires_in"]) == (action, 120.0), challenge
     data = {"challenge_id": challenge["challenge_id"]}
-    response = client.post("/api/liveness/session", data=data, files=files)
+    response = client.post("/v1/liveness/session", data=data, files=files)
     assert response.status_code == 200, response.text
     body = response.json()
     print(f"  action={action} live={body['live']} size_ratio={body['size_ratio']}")
     assert (body["action"], body["live"]) == (action, action == "move_closer"), body
-    replay = client.post("/api/liveness/session", data=data, files=files)
+    replay = client.post("/v1/liveness/session", data=data, files=files)
     assert replay.status_code == 410, replay.text
 
 
 def _check_liveness(client: TestClient) -> None:
-    print("— liveness (zoom frames vs each challenge) —")
+    print("— /v1/liveness (zoom frames vs each challenge) —")
     img = cv2.imread(str(_ID_CARD))
     assert img is not None, f"unreadable fixture: {_ID_CARD}"
     zooms = [cv2.resize(img, None, fx=scale, fy=scale) for scale in (1.0, 1.2, 1.5)]

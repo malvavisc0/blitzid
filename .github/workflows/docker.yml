@@ -59,7 +59,7 @@ jobs:
           test "${RUNNING#sha256:}" = "${BUILT#sha256:}"
           # The API answers on 127.0.0.1 only per the compose file; curl
           # from the same host.
-          curl -fsS http://127.0.0.1:8000/api/health \
+          curl -fsS http://127.0.0.1:8000/v1/health \
             | jq -e --arg version "${GITHUB_REF_NAME#v}" --arg revision "$GITHUB_SHA" '
               .version == $version and .revision == $revision and
               .status == "ok" and .redis == true and
@@ -68,10 +68,10 @@ jobs:
             | jq -e --arg version "${GITHUB_REF_NAME#v}" '.info.version == $version'
           JOB=$(curl -fsS \
             -F image=@images/nl_td1_id_specimen.jpg \
-            -F types=face,ocr,mrz http://127.0.0.1:8000/api/analyze)
+            -F types=face,ocr,mrz http://127.0.0.1:8000/v1/analyze)
           ID=$(echo "$JOB" | jq -r .job_id)
           for _ in $(seq 1 60); do
-            RESULT=$(curl -fsS http://127.0.0.1:8000/api/jobs/$ID)
+            RESULT=$(curl -fsS http://127.0.0.1:8000/v1/jobs/$ID)
             STATUS=$(echo "$RESULT" | jq -r .status)
             if [ "$STATUS" = "done" ] || [ "$STATUS" = "failed" ]; then break; fi
             sleep 1
@@ -85,7 +85,7 @@ jobs:
             .mrz.record.mrz_type == "TD1" and .mrz.record.surname == "DE BRUIJN"'
           curl -fsS \
             -F image=@images/nl_td1_id_specimen.jpg \
-            -F side=front http://127.0.0.1:8000/api/crop \
+            -F side=front http://127.0.0.1:8000/v1/crop \
             | jq -e '.face_found == true and
               (.crop_base64 | type == "string" and length > 0) and
               (.quad | length == 4)' > /dev/null

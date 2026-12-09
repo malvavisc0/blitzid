@@ -35,7 +35,7 @@ extended wherever the status TTL or the submission registry is, so it
 outlives every tenant-visible record. Jobs submitted before owners
 existed (pre-rollout, or while auth was off) carry no owner and fail
 closed once auth is enabled; drain them before rollout: stop
-submissions, let workers finish the queue (``/api/health`` ``jobs``
+submissions, let workers finish the queue (``/v1/health`` ``jobs``
 counts reach zero), then wait out twice ``BLITZID_API_JOB_TTL_SECONDS``
 so stale results expire.
 """
@@ -159,7 +159,7 @@ class RedisJobStore:
             return False
 
     def counts(self) -> dict[str, int]:
-        """Queue, processing, and unclaimed-result counts for /health.
+        """Queue, processing, and unclaimed-result counts for /v1/health.
 
         Unclaimed results are tracked in a zset scored by their expiry
         timestamp (pruned here and on every result write), so counting

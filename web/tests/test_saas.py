@@ -467,7 +467,7 @@ def test_dashboard_shows_endpoint_usage(app: Any, client: TestClient) -> None:
     with app.state.db.session_factory() as db:
         db.scalars(select(User)).one().created_at = datetime(2024, 5, 10, tzinfo=UTC)
         key = db.scalars(select(ApiKey)).one()
-        for endpoint, requests in (("/api/analyze", 12), ("/api/barcode", 3)):
+        for endpoint, requests in (("/v1/analyze", 12), ("/v1/barcode", 3)):
             db.add(
                 UsageEndpointDaily(
                     org_id=key.org_id,
@@ -482,8 +482,8 @@ def test_dashboard_shows_endpoint_usage(app: Any, client: TestClient) -> None:
     assert 'Member since <time datetime="2024-05">May 2024</time>' in dashboard
     assert usage_day.strftime("%B %Y (UTC)") in dashboard
     assert 'id="endpoints-title">Metered requests</h2>' in dashboard
-    assert "/api/analyze" in dashboard
-    assert "/api/barcode" in dashboard
+    assert "/v1/analyze" in dashboard
+    assert "/v1/barcode" in dashboard
     assert ">12<" in dashboard
 
 
@@ -1441,7 +1441,7 @@ def _seed_request_day(
     app: Any,
     org_id: Any,
     day: Any,
-    route: str = "/api/analyze",
+    route: str = "/v1/analyze",
     success_2xx: int = 0,
     accepted_202: int = 0,
     invalid_input: int = 0,
@@ -1481,7 +1481,7 @@ def _seed_analysis_day(
             AnalysisOutcomeDaily(
                 org_id=org_id,
                 day=day,
-                route_template="/api/analyze",
+                route_template="/v1/analyze",
                 completed=completed,
                 partial=partial,
                 failed=failed,
@@ -1581,13 +1581,13 @@ def test_dashboard_activity_aggregates_days_and_routes_in_the_window(
     org_id = _org_id(app)
     today = utcnow().date()
     _seed_request_day(
-        app, org_id, today - timedelta(days=6), route="/api/analyze", success_2xx=4
+        app, org_id, today - timedelta(days=6), route="/v1/analyze", success_2xx=4
     )
     _seed_request_day(
         app,
         org_id,
         today - timedelta(days=1),
-        route="/api/verify",
+        route="/v1/verify",
         success_2xx=6,
         service_error_5xx=2,
     )

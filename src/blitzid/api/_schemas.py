@@ -22,7 +22,7 @@ class JobCreated(BaseModel):
     )
     status_url: str = Field(
         description="Path to poll for status and result.",
-        examples=["/api/jobs/0f8b9d2c4e6a4b1f9c3d5e7a8b0c1d2e"],
+        examples=["/v1/jobs/0f8b9d2c4e6a4b1f9c3d5e7a8b0c1d2e"],
     )
 
 

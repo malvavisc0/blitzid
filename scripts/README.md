@@ -57,13 +57,13 @@ uv run --env-file .env python scripts/structurize_smoke.py
 ## `api_smoke.py` — HTTP API smoke test (needs the `api` extra)
 
 Boots the FastAPI app in-process with real engines and walks the
-identity flow over the committed fixtures: `/api/health` (every engine
-present), `/api/crop`, a synthetic PDF417 barcode job, face counts per
+identity flow over the committed fixtures: `/v1/health` (every engine
+present), `/v1/crop`, a synthetic PDF417 barcode job, face counts per
 document type (passport, driver licenses, ID card: one portrait is safe
-to auto-select, two means pin the face with `face1_bbox`), `/api/verify`
+to auto-select, two means pin the face with `face1_bbox`), `/v1/verify`
 with and without pinning (evidence crops, `alternatives`, threshold
 override), `structured` and `consistency` jobs, `attributes` and
-`antispoof` jobs, `/api/liveness/*`, and one full passport job (picture,
+`antispoof` jobs, `/v1/liveness/*`, and one full passport job (picture,
 OCR, MRZ, structured, and consistency together). Uses an in-process
 Redis fake, so no server is needed. Run on demand: it loads every engine
 and calls the LLM endpoint.

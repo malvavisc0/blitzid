@@ -25,6 +25,7 @@ from typing import Annotated, Any, cast
 import redis
 from fastapi import BackgroundTasks, Header, Request
 
+from blitzid.api._routes import UNMETERED_ENDPOINTS
 from blitzid.exceptions import BlitzIDError
 
 _LOG = logging.getLogger(__name__)
@@ -34,11 +35,6 @@ _KEY_PREFIX = "blz_live_"
 #: Unknown-key cache TTL and the global cap on cache-miss database lookups.
 _MISS_CACHE_SECONDS = 30
 _LOOKUP_LIMIT_PER_MINUTE = 1200
-
-# Polling a job is part of the submit-poll-claim contract, not billable work:
-# these endpoints consume no quota and are never recorded as usage. They stay
-# rate limited as the anti-abuse dial.
-UNMETERED_ENDPOINTS = frozenset({"/api/jobs/{job_id}"})
 
 #: Monthly request quota and per-minute rate limit per plan (``None`` =
 #: unlimited). Enforced here; mirrored for display by the web dashboard.

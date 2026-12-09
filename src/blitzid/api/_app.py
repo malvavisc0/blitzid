@@ -50,7 +50,6 @@ from fastapi.responses import JSONResponse
 
 from blitzid._image import crop_with_padding
 from blitzid.api._activity import (
-    ANALYZE_ROUTE,
     ActivityMiddleware,
     ActivitySink,
     build_activity_sink,
@@ -66,6 +65,15 @@ from blitzid.api._jobs import (
     StaleClaimError,
 )
 from blitzid.api._liveness import _CHALLENGE_TTL, ChallengeStore
+from blitzid.api._routes import (
+    ANALYZE_ROUTE,
+    CROP_ROUTE,
+    HEALTH_ROUTE,
+    JOB_ROUTE,
+    LIVENESS_CHALLENGE_ROUTE,
+    LIVENESS_SESSION_ROUTE,
+    VERIFY_ROUTE,
+)
 from blitzid.api._schemas import (
     ChallengeResponse,
     ComparedFace,
@@ -127,14 +135,14 @@ Analyze identity documents and faces.
 2. **Check the API**
 
 ```bash
-curl https://api.blitzid.io/api/health \\
+curl https://api.blitzid.io/v1/health \\
   -H "Authorization: Bearer $BLITZID_API_KEY"
 ```
 
 3. **Submit an analysis** — one image or PDF, one or more types.
 
 ```bash
-curl https://api.blitzid.io/api/analyze \\
+curl https://api.blitzid.io/v1/analyze \\
   -F image=@id.jpg \\
   -F types=face,mrz \\
   -H "Authorization: Bearer $BLITZID_API_KEY"
@@ -144,7 +152,7 @@ curl https://api.blitzid.io/api/analyze \\
    finished read returns the result; a second read returns `410`.
 
 ```bash
-curl https://api.blitzid.io/api/jobs/$JOB_ID \\
+curl https://api.blitzid.io/v1/jobs/$JOB_ID \\
   -H "Authorization: Bearer $BLITZID_API_KEY"
 ```
 
@@ -170,10 +178,10 @@ thresholds and review policy.
 """
 
 _BODY_SCHEMA_RENAMES: dict[str, str] = {
-    "Body_submit_job_api_analyze_post": "AnalyzeUpload",
-    "Body_crop_document_api_crop_post": "CropUpload",
-    "Body_verify_faces_api_verify_post": "VerifyUpload",
-    "Body_check_liveness_api_liveness_session_post": "LivenessFrames",
+    "Body_submit_job_v1_analyze_post": "AnalyzeUpload",
+    "Body_crop_document_v1_crop_post": "CropUpload",
+    "Body_verify_faces_v1_verify_post": "VerifyUpload",
+    "Body_check_liveness_v1_liveness_session_post": "LivenessFrames",
 }
 
 
@@ -502,7 +510,7 @@ def create_app(
     engines: Engines | None = None,
     activity: ActivitySink | None = None,
 ) -> FastAPI:
-    """Build the FastAPI app with every route under the ``/api`` prefix.
+    """Build the FastAPI app with every route under the ``/v1`` prefix.
 
     Args:
         store: Job store to use; default-constructed from
@@ -540,7 +548,7 @@ def create_app(
         if not app.state.cropper.deep_available:
             _LOG.warning(
                 "DocAligner crop fallback weights are missing; hard "
-                "/api/crop requests will return 503 until the models cache "
+                "/v1/crop requests will return 503 until the models cache "
                 "is populated"
             )
         api_auth = (
@@ -765,11 +773,11 @@ def _submit_safely(
 
 
 def _register_routes(app: FastAPI) -> None:
-    """Register the /api/analyze, /api/jobs, /api/crop, /api/verify,
-    /api/liveness, and /api/health routes."""
+    """Register the /v1/analyze, /v1/jobs, /v1/crop, /v1/verify,
+    /v1/liveness, and /v1/health routes."""
 
     @app.post(
-        "/api/analyze",
+        ANALYZE_ROUTE,
         openapi_extra={"security": [{"bearerAuth": []}]},
         status_code=202,
         response_model=JobCreated,
@@ -829,11 +837,11 @@ def _register_routes(app: FastAPI) -> None:
         job_id = uuid.uuid4().hex
         _submit_safely(request.app.state.store, job_id, data, analysis_types, org)
         return JobCreated(
-            job_id=job_id, status="queued", status_url=f"/api/jobs/{job_id}"
+            job_id=job_id, status="queued", status_url=JOB_ROUTE.format(job_id=job_id)
         )
 
     @app.get(
-        "/api/jobs/{job_id}",
+        JOB_ROUTE,
         openapi_extra={"security": [{"bearerAuth": []}]},
         response_model=None,
         tags=["Jobs"],
@@ -860,7 +868,7 @@ def _register_routes(app: FastAPI) -> None:
     )
     def get_job(
         job_id: Annotated[
-            str, Path(description="Job id returned by `POST /api/analyze`.")
+            str, Path(description=f"Job id returned by `POST {ANALYZE_ROUTE}`.")
         ],
         request: Request,
         org: Annotated[str | None, Depends(require_api_key)],
@@ -875,7 +883,7 @@ def _register_routes(app: FastAPI) -> None:
         return _job_response(snapshot)
 
     @app.post(
-        "/api/crop",
+        CROP_ROUTE,
         dependencies=[Depends(require_api_key)],
         openapi_extra={"security": [{"bearerAuth": []}]},
         response_model=CropResponse,
@@ -928,7 +936,7 @@ def _register_routes(app: FastAPI) -> None:
         )
 
     @app.post(
-        "/api/verify",
+        VERIFY_ROUTE,
         dependencies=[Depends(require_api_key)],
         openapi_extra={"security": [{"bearerAuth": []}]},
         response_model=VerifyResponse,
@@ -1019,7 +1027,7 @@ def _register_routes(app: FastAPI) -> None:
         )
 
     @app.post(
-        "/api/liveness/challenge",
+        LIVENESS_CHALLENGE_ROUTE,
         dependencies=[Depends(require_api_key)],
         openapi_extra={"security": [{"bearerAuth": []}]},
         response_model=ChallengeResponse,
@@ -1038,7 +1046,7 @@ def _register_routes(app: FastAPI) -> None:
         )
 
     @app.post(
-        "/api/liveness/session",
+        LIVENESS_SESSION_ROUTE,
         dependencies=[Depends(require_api_key)],
         openapi_extra={"security": [{"bearerAuth": []}]},
         response_model=LivenessResponse,
@@ -1061,7 +1069,7 @@ def _register_routes(app: FastAPI) -> None:
         request: Request,
         challenge_id: Annotated[
             str,
-            Form(description="Challenge id from `POST /api/liveness/challenge`."),
+            Form(description=f"Challenge id from `POST {LIVENESS_CHALLENGE_ROUTE}`."),
         ],
         frame1: Annotated[UploadFile, File(description="Capture frame 1 of 3.")],
         frame2: Annotated[UploadFile, File(description="Capture frame 2 of 3.")],
@@ -1104,7 +1112,7 @@ def _register_routes(app: FastAPI) -> None:
         )
 
     @app.get(
-        "/api/health",
+        HEALTH_ROUTE,
         response_model=HealthResponse,
         tags=["Health"],
         summary="Service health",

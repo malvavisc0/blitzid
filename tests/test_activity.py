@@ -102,7 +102,7 @@ def _activity_client(
 
 def _upload(client: TestClient, types: str = "face") -> Any:
     return client.post(
-        "/api/analyze",
+        "/v1/analyze",
         files={"image": ("doc.png", _tiny_image_bytes(), "image/png")},
         data={"types": types},
         headers={"Authorization": VALID_KEY},
@@ -208,11 +208,11 @@ class TestRequestRecording:
         sink = FakeSink()
         with _activity_client(sink) as client:
             response = client.post(
-                "/api/liveness/challenge", headers={"Authorization": VALID_KEY}
+                "/v1/liveness/challenge", headers={"Authorization": VALID_KEY}
             )
         assert response.status_code == 200
         assert sink.requests == [
-            ("org-test", "/api/liveness/challenge", "success_2xx", False)
+            ("org-test", "/v1/liveness/challenge", "success_2xx", False)
         ]
 
     def test_accepted_submission_is_recorded_as_accepted_202(self) -> None:
@@ -220,14 +220,14 @@ class TestRequestRecording:
         with _activity_client(sink) as client:
             response = _upload(client)
         assert response.status_code == 202
-        assert sink.requests == [("org-test", "/api/analyze", "success_2xx", True)]
+        assert sink.requests == [("org-test", "/v1/analyze", "success_2xx", True)]
 
     def test_invalid_input_is_recorded(self) -> None:
         sink = FakeSink()
         with _activity_client(sink) as client:
             response = _upload(client, types="lipsum")
         assert response.status_code == 422
-        assert sink.requests == [("org-test", "/api/analyze", "invalid_input", False)]
+        assert sink.requests == [("org-test", "/v1/analyze", "invalid_input", False)]
 
     @pytest.mark.parametrize(
         ("code", "category"),
@@ -241,13 +241,13 @@ class TestRequestRecording:
         with _activity_client(sink, auth=auth) as client:
             response = _upload(client)
         assert response.status_code == 429
-        assert sink.requests == [("org-test", "/api/analyze", category, False)]
+        assert sink.requests == [("org-test", "/v1/analyze", category, False)]
 
     def test_unauthenticated_requests_are_never_attributed(self) -> None:
         sink = FakeSink()
         with _activity_client(sink) as client:
             response = client.post(
-                "/api/analyze",
+                "/v1/analyze",
                 headers={"Authorization": "Bearer blz_live_unknown1." + "s" * 43},
             )
         assert response.status_code == 401
@@ -256,17 +256,15 @@ class TestRequestRecording:
     def test_job_polls_and_health_checks_are_excluded(self) -> None:
         sink = FakeSink()
         with _activity_client(sink) as client:
-            assert client.get("/api/health").status_code == 200
-            poll = client.get(
-                "/api/jobs/some-job", headers={"Authorization": VALID_KEY}
-            )
+            assert client.get("/v1/health").status_code == 200
+            poll = client.get("/v1/jobs/some-job", headers={"Authorization": VALID_KEY})
             assert poll.status_code in {200, 404, 410}
         assert sink.requests == []
 
     def test_self_hosted_requests_record_nothing(self) -> None:
         sink = FakeSink()
         with _activity_client(sink, auth_required=False) as client:
-            response = client.post("/api/liveness/challenge")
+            response = client.post("/v1/liveness/challenge")
         assert response.status_code == 200
         assert sink.requests == []
 
@@ -275,7 +273,7 @@ class TestRequestRecording:
         engines = replace(_stub_engines(), verifier=None)
         with _activity_client(sink, engines=engines) as client:
             response = client.post(
-                "/api/verify",
+                "/v1/verify",
                 files={
                     "image1": ("a.png", _tiny_image_bytes(), "image/png"),
                     "image2": ("b.png", _tiny_image_bytes(), "image/png"),
@@ -283,7 +281,7 @@ class TestRequestRecording:
                 headers={"Authorization": VALID_KEY},
             )
         assert response.status_code == 400
-        assert sink.requests == [("org-test", "/api/verify", "other", False)]
+        assert sink.requests == [("org-test", "/v1/verify", "other", False)]
 
     def test_service_errors_are_recorded(self) -> None:
         sink = FakeSink()
@@ -294,7 +292,7 @@ class TestRequestRecording:
             response = _upload(client)
         assert response.status_code == 503
         assert sink.requests == [
-            ("org-test", "/api/analyze", "service_error_5xx", False)
+            ("org-test", "/v1/analyze", "service_error_5xx", False)
         ]
 
     def test_unhandled_failures_are_recorded_as_service_errors(self) -> None:
@@ -302,7 +300,7 @@ class TestRequestRecording:
         engines = _stub_engines(faces=RuntimeError())
         with _activity_client(sink, engines=engines) as client:
             response = client.post(
-                "/api/verify",
+                "/v1/verify",
                 files={
                     "image1": ("a.png", _tiny_image_bytes(), "image/png"),
                     "image2": ("b.png", _tiny_image_bytes(), "image/png"),
@@ -310,14 +308,12 @@ class TestRequestRecording:
                 headers={"Authorization": VALID_KEY},
             )
         assert response.status_code == 500
-        assert sink.requests == [
-            ("org-test", "/api/verify", "service_error_5xx", False)
-        ]
+        assert sink.requests == [("org-test", "/v1/verify", "service_error_5xx", False)]
 
     def test_metrics_failure_does_not_fail_the_request(self) -> None:
         with _activity_client(ExplodingSink()) as client:
             response = client.post(
-                "/api/liveness/challenge", headers={"Authorization": VALID_KEY}
+                "/v1/liveness/challenge", headers={"Authorization": VALID_KEY}
             )
         assert response.status_code == 200
 
@@ -327,8 +323,8 @@ class TestRequestRecording:
         with TestClient(app) as client:
             app.state.config = replace(app.state.config, auth_required=True)
             app.state.api_auth = OrgFakeAuth()
-            client.post("/api/liveness/challenge", headers={"Authorization": KEY_A})
-            client.post("/api/liveness/challenge", headers={"Authorization": KEY_B})
+            client.post("/v1/liveness/challenge", headers={"Authorization": KEY_A})
+            client.post("/v1/liveness/challenge", headers={"Authorization": KEY_B})
         assert [entry[0] for entry in sink.requests] == ["org-a", "org-b"]
 
 
@@ -344,7 +340,7 @@ class TestAnalysisRecording:
         snapshot = store.get("job", "org-a")
         assert snapshot.status == "done"
         store.get("job", "org-a")
-        assert sink.analyses == [("org-a", "/api/analyze", "completed")]
+        assert sink.analyses == [("org-a", "/v1/analyze", "completed")]
 
     def test_retried_job_is_counted_once_when_its_result_is_recorded(self) -> None:
         sink = FakeSink()
@@ -360,7 +356,7 @@ class TestAnalysisRecording:
         second = store.claim()
         assert second is not None
         workers._execute(second)
-        assert sink.analyses == [("org-a", "/api/analyze", "completed")]
+        assert sink.analyses == [("org-a", "/v1/analyze", "completed")]
 
     def test_jobs_without_an_organization_are_not_attributed(self) -> None:
         sink = FakeSink()
@@ -383,8 +379,8 @@ class TestAnalysisRecording:
             assert claimed is not None
             workers._execute(claimed)
         assert sorted(sink.analyses) == [
-            ("org-a", "/api/analyze", "completed"),
-            ("org-b", "/api/analyze", "completed"),
+            ("org-a", "/v1/analyze", "completed"),
+            ("org-b", "/v1/analyze", "completed"),
         ]
 
     def test_analysis_metric_failure_does_not_lose_the_result(self) -> None:
@@ -476,11 +472,11 @@ class TestRetention:
         pool = FakePool(fail_deletes=1)
         sink = _fake_sink(pool)
         day = date(2026, 12, 7)
-        sink.record_request(day, "org-1", "/api/analyze", "success_2xx", False)
-        sink.record_request(day, "org-1", "/api/analyze", "success_2xx", False)
+        sink.record_request(day, "org-1", "/v1/analyze", "success_2xx", False)
+        sink.record_request(day, "org-1", "/v1/analyze", "success_2xx", False)
         deletes = [entry for entry in pool.log if entry[0].startswith("DELETE")]
         assert len(deletes) == 3
-        sink.record_request(day, "org-1", "/api/analyze", "success_2xx", False)
+        sink.record_request(day, "org-1", "/v1/analyze", "success_2xx", False)
         deletes = [entry for entry in pool.log if entry[0].startswith("DELETE")]
         assert len(deletes) == 3
 
@@ -536,7 +532,7 @@ class TestAggregateWrites:
         pool = FakePool()
         sink = _fake_sink(pool)
         sink.record_request(
-            date(2026, 12, 7), "org-1", "/api/analyze", "success_2xx", True
+            date(2026, 12, 7), "org-1", "/v1/analyze", "success_2xx", True
         )
         sql, params = pool.log[0]
         assert sql.startswith("INSERT INTO api_request_daily")
@@ -544,7 +540,7 @@ class TestAggregateWrites:
         assert params == (
             "org-1",
             date(2026, 12, 7),
-            "/api/analyze",
+            "/v1/analyze",
             1,
             1,
             0,
@@ -564,13 +560,13 @@ class TestAggregateWrites:
     def test_record_analysis_upserts_the_outcome_counter(self) -> None:
         pool = FakePool()
         sink = _fake_sink(pool)
-        sink.record_analysis(date(2026, 12, 7), "org-1", "/api/analyze", "partial")
+        sink.record_analysis(date(2026, 12, 7), "org-1", "/v1/analyze", "partial")
         sql, params = pool.log[0]
         assert sql.startswith("INSERT INTO analysis_outcome_daily")
         assert params == (
             "org-1",
             date(2026, 12, 7),
-            "/api/analyze",
+            "/v1/analyze",
             0,
             1,
             0,
@@ -582,6 +578,6 @@ class TestAggregateWrites:
     def test_write_failures_are_swallowed(self) -> None:
         sink = _fake_sink(FakePool(fail_all=True))
         sink.record_request(
-            date(2026, 12, 7), "org-1", "/api/analyze", "success_2xx", False
+            date(2026, 12, 7), "org-1", "/v1/analyze", "success_2xx", False
         )
-        sink.record_analysis(date(2026, 12, 7), "org-1", "/api/analyze", "completed")
+        sink.record_analysis(date(2026, 12, 7), "org-1", "/v1/analyze", "completed")

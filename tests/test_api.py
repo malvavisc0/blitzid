@@ -524,7 +524,7 @@ def _client(
     return TestClient(app)
 
 
-_API = "/api"
+_API = "/v1"
 
 
 def _env_client(
@@ -584,7 +584,7 @@ class TestSubmitLifecycle:
             assert response.status_code == 202
             body = response.json()
             assert body["status"] == "queued"
-            assert body["status_url"] == f"/api/jobs/{body['job_id']}"
+            assert body["status_url"] == f"/v1/jobs/{body['job_id']}"
             result = _poll_done(client, body["job_id"])
             assert result["status"] == "done"
             face = result["face"]
@@ -997,18 +997,18 @@ class TestOpenAPI:
         with _client(store=MemoryJobStore()) as client:
             paths = client.get("/openapi.json").json()["paths"]
         expected = {
-            "/api/analyze": "Jobs",
-            "/api/jobs/{job_id}": "Jobs",
-            "/api/crop": "Documents",
-            "/api/verify": "Faces",
-            "/api/liveness/challenge": "Liveness",
-            "/api/liveness/session": "Liveness",
-            "/api/health": "Health",
+            "/v1/analyze": "Jobs",
+            "/v1/jobs/{job_id}": "Jobs",
+            "/v1/crop": "Documents",
+            "/v1/verify": "Faces",
+            "/v1/liveness/challenge": "Liveness",
+            "/v1/liveness/session": "Liveness",
+            "/v1/health": "Health",
         }
         for path, tag in expected.items():
             operations = paths[path]
             assert [op["tags"] for op in operations.values()] == [[tag]]
-            if path != "/api/health":
+            if path != "/v1/health":
                 assert [op.get("security") for op in operations.values()] == [
                     [{"bearerAuth": []}]
                 ]
@@ -1016,7 +1016,7 @@ class TestOpenAPI:
     def test_job_result_is_typed_and_documented(self) -> None:
         with _client(store=MemoryJobStore()) as client:
             schema = client.get("/openapi.json").json()
-        operation = schema["paths"]["/api/jobs/{job_id}"]["get"]
+        operation = schema["paths"]["/v1/jobs/{job_id}"]["get"]
         assert {"200", "404", "410"} <= set(operation["responses"])
         claimed = operation["responses"]["200"]["content"]["application/json"]
         assert claimed["schema"]["$ref"] == "#/components/schemas/JobResponse"
@@ -1046,10 +1046,10 @@ class TestOpenAPI:
         schemas = schema["components"]["schemas"]
         assert not [name for name in schemas if name.startswith("Body_")]
         bodies = {
-            "/api/analyze": "AnalyzeUpload",
-            "/api/crop": "CropUpload",
-            "/api/verify": "VerifyUpload",
-            "/api/liveness/session": "LivenessFrames",
+            "/v1/analyze": "AnalyzeUpload",
+            "/v1/crop": "CropUpload",
+            "/v1/verify": "VerifyUpload",
+            "/v1/liveness/session": "LivenessFrames",
         }
         for path, name in bodies.items():
             operation = next(iter(schema["paths"][path].values()))
@@ -1059,7 +1059,7 @@ class TestOpenAPI:
         assert upload["properties"]["image"]["description"]
         assert upload["properties"]["types"]["examples"] == [["ocr", "mrz"]]
         assert {"400", "413", "422", "503"} <= set(
-            schema["paths"]["/api/analyze"]["post"]["responses"]
+            schema["paths"]["/v1/analyze"]["post"]["responses"]
         )
 
 

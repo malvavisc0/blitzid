@@ -1,7 +1,7 @@
 # Composing verification flows with the BlitzID API
 
 Blocks, not a pipeline: every endpoint stands alone, and each product
-picks only what its signup needs. Every route lives under `/api`. Two
+picks only what its signup needs. Every route lives under `/v1`. Two
 kinds of input go in and facts come out: photos of a person's face and
 photos of their documents.
 
@@ -40,7 +40,7 @@ docker compose up -d --no-deps api redis
 # local iteration: hot code, --reload on edits under ./src
 docker compose -f docker-compose.dev.yml up
 
-curl http://localhost:8000/api/health
+curl http://localhost:8000/v1/health
 ```
 
 The image carries every engine's weights, so cold start needs no
@@ -48,12 +48,12 @@ downloads and the container runs as a non-root user against a RAM-only
 Redis. The open-source API ships with API-key authentication disabled; put it behind
 your own auth proxy or a trusted network boundary. Hosted deployments enable
 `BLITZID_API_AUTH_REQUIRED=1` with the Postgres key store, then require
-`Authorization: Bearer <key>` on every route except `/api/health`. Jobs bind
+`Authorization: Bearer <key>` on every route except `/v1/health`. Jobs bind
 to the authenticated key's organization: another organization's key gets
 `404` for a job it does not own and never claims its result. Jobs queued
 before auth was enabled carry no owner and fail closed (`404`), so drain
 them before rollout: stop submissions, wait until the `jobs` counts in
-`GET /api/health` reach zero, then wait out twice
+`GET /v1/health` reach zero, then wait out twice
 `BLITZID_API_JOB_TTL_SECONDS` so stale results expire. In Coolify,
 point the service at `docker-compose.yml` and set the variables below in
 its environment tab. Hosted deployments also need the website stack
@@ -73,7 +73,7 @@ available; see [`../web/README.md`](../web/README.md) for those variables.
 | `BLITZID_API_MAX_QUEUED_JOBS` | no (50) | queue depth before `503` |
 | `BLITZID_API_MAX_CONCURRENT_JOBS` | no (2) | worker threads |
 | `BLITZID_API_JOB_LEASE_SECONDS` | no (120) | crash-recovery lease |
-| `BLITZID_API_CROP_ALLOW_DOWNLOADS` | no (0) | allow `/api/crop` to fetch the DocAligner fallback at request time; production images bake it |
+| `BLITZID_API_CROP_ALLOW_DOWNLOADS` | no (0) | allow `/v1/crop` to fetch the DocAligner fallback at request time; production images bake it |
 | `BLITZID_MODELS_DIR` | no (`/models`) | where the baked weights live |
 
 The LLM endpoint sees the OCR text of every structured call. That is
@@ -82,7 +82,7 @@ would trust with that.
 
 ### Check it is healthy
 
-`GET /api/health` returns `200` with eight model flags: `face`,
+`GET /v1/health` returns `200` with eight model flags: `face`,
 `verify`, `attributes`, `antispoof`, `ocr`, `mrz`, `barcode`,
 `structured`. A `false` flag means that analysis returns `400` with the
 missing piece named. `503` means the job store is down and the
@@ -92,14 +92,14 @@ container cannot accept work.
 
 | Block | Call | Gives you |
 |---|---|---|
-| Document quality gate | `POST /api/crop` | `pass`/`warn`/`reject` verdict, per-check detail, and a corrected document crop |
-| Data extraction | `POST /api/analyze -F types=ocr,mrz,barcode,structured` | printed fields, code-strip fields (check digits validated), the PDF417/AAMVA record from a license back, typed records |
-| Age signal | `POST /api/analyze -F types=attributes` | age band, gender, and race per face |
-| Spoof signal | `POST /api/analyze -F types=antispoof` | per-face scores: live, printed photo, screen photo |
-| Document self-check | `POST /api/analyze -F types=consistency` | printed text vs code strip vs portrait, per-field verdicts |
-| Live selfie | `POST /api/liveness/challenge` + `POST /api/liveness/session` | one random action (`turn_head`, `smile`, `move_closer`) verified across three frames |
-| Face match | `POST /api/verify` | similarity, verdict, and both compared crops as evidence |
-| Health | `GET /api/health` | which engines are loaded |
+| Document quality gate | `POST /v1/crop` | `pass`/`warn`/`reject` verdict, per-check detail, and a corrected document crop |
+| Data extraction | `POST /v1/analyze -F types=ocr,mrz,barcode,structured` | printed fields, code-strip fields (check digits validated), the PDF417/AAMVA record from a license back, typed records |
+| Age signal | `POST /v1/analyze -F types=attributes` | age band, gender, and race per face |
+| Spoof signal | `POST /v1/analyze -F types=antispoof` | per-face scores: live, printed photo, screen photo |
+| Document self-check | `POST /v1/analyze -F types=consistency` | printed text vs code strip vs portrait, per-field verdicts |
+| Live selfie | `POST /v1/liveness/challenge` + `POST /v1/liveness/session` | one random action (`turn_head`, `smile`, `move_closer`) verified across three frames |
+| Face match | `POST /v1/verify` | similarity, verdict, and both compared crops as evidence |
+| Health | `GET /v1/health` | which engines are loaded |
 
 Every analysis block is in the core install; only the HTTP API server
 is an extra (`pip install blitzid[api]`).
@@ -110,7 +110,7 @@ is an extra (`pip install blitzid[api]`).
 only needs to keep minors out:
 
 ```bash
-curl -F image=@id.jpg -F types=structured localhost:8000/api/analyze
+curl -F image=@id.jpg -F types=structured localhost:8000/v1/analyze
 ```
 
 Read `date_of_birth` from the `structured` record (or `age` from
@@ -123,7 +123,7 @@ document, run the liveness block first.
 them live: run the liveness block as the gate, then `types=antispoof`
 as a second opinion (a `screen_score` or `paper_score` near 1.0 means
 someone pointed a camera at a photo or display). Add `types=attributes`
-for an age band and `POST /api/verify` when a previous photo exists.
+for an age band and `POST /v1/verify` when a previous photo exists.
 
 **Full document onboarding.** Marketplace, mobility, finance: the
 document-by-document path in the next section.
@@ -162,7 +162,7 @@ off the holograms, a flat dark surface, no fingers over the edges.
 ### 3. Check each document photo before you trust it
 
 ```bash
-curl -F image=@id-front.jpg -F side=front localhost:8000/api/crop
+curl -F image=@id-front.jpg -F side=front localhost:8000/v1/crop
 ```
 
 The response carries `verdict` (`pass`, `warn`, `reject`) plus the
@@ -179,8 +179,8 @@ frame and the glare off the window."
 ```bash
 curl -F image=@id-front-crop.jpg \
     -F types=face,ocr,mrz,structured,consistency \
-    localhost:8000/api/analyze
-# {"job_id": "<uuid>", "status": "queued", "status_url": "/api/jobs/<uuid>"}
+    localhost:8000/v1/analyze
+# {"job_id": "<uuid>", "status": "queued", "status_url": "/v1/jobs/<uuid>"}
 ```
 
 Pick types per document:
@@ -197,7 +197,7 @@ Pick types per document:
 
 `consistency` needs an MRZ, so it does not apply to AAMVA
 barcode-only license backs yet. Analyses run as jobs so a slow LLM call
-never blocks your request thread. Poll `GET /api/jobs/{job_id}` until
+never blocks your request thread. Poll `GET /v1/jobs/{job_id}` until
 `status` is `done`, then store the body immediately: reading a result
 claims it, the next read gets `410 Gone`, and results expire after
 `BLITZID_API_JOB_TTL_SECONDS`. One job's sections share detection, OCR,
@@ -233,7 +233,7 @@ camera and a model.
 
 ```bash
 curl -F image1=@id-front-crop.jpg -F image2=@selfie.jpg \
-    -F face1_bbox=49,94,85,114 localhost:8000/api/verify
+    -F face1_bbox=49,94,85,114 localhost:8000/v1/verify
 ```
 
 Pin the portrait with `face1_bbox` from the `face` section. ID cards
@@ -261,12 +261,12 @@ values come back normalized enough to compare directly.
 
 | Status | What happened | What to do next |
 |---|---|---|
-| `202` from `/api/analyze` | The job is queued | Poll `GET /api/jobs/{id}`; keep the id |
-| `200` from `/api/crop`, `verdict: pass` | Card found, sharp, bright | Keep the crop; analyze the crop |
-| `200` from `/api/crop`, `verdict: warn` | Usable, one weak check | Continue and lower your confidence in the data |
+| `202` from `/v1/analyze` | The job is queued | Poll `GET /v1/jobs/{id}`; keep the id |
+| `200` from `/v1/crop`, `verdict: pass` | Card found, sharp, bright | Keep the crop; analyze the crop |
+| `200` from `/v1/crop`, `verdict: warn` | Usable, one weak check | Continue and lower your confidence in the data |
 | Job `status: done` | One section per requested type | Store the body now; the next read is `410 Gone` |
 | `consistent: true` | At least one comparison is usable and none outright mismatches | Review unavailable rows, then continue to the selfie match |
-| `200` from `/api/verify`, `verified: true` | Same person at your threshold | Accept; keep both crops as evidence |
+| `200` from `/v1/verify`, `verified: true` | Same person at your threshold | Accept; keep both crops as evidence |
 | `similarity` near your accept/reject edges | Borderline pair | Human review with both crops on screen |
 
 ## When things fail
@@ -274,12 +274,12 @@ values come back normalized enough to compare directly.
 | Status or signal | What happened | What to do | What to show the user |
 |---|---|---|---|
 | `422` | Bad request: unknown type, malformed `face*_bbox`, threshold out of range, or no face where one is needed | Fix the request, or ask for a retake | The retake rule in the first words |
-| `400` | Undecodable bytes, or that engine is missing | Check the file; check `/api/health` | "We could not read that photo, please try again" |
+| `400` | Undecodable bytes, or that engine is missing | Check the file; check `/v1/health` | "We could not read that photo, please try again" |
 | `413` | Over `BLITZID_API_MAX_UPLOAD_MB` | Downscale before upload | "That photo is too large" |
 | `415` | PDF upload | Ask for a photo | "Take a photo instead of a file" |
 | `410` / `404` | Result claimed, expired, or unknown id | Store results at first read | (internal) |
 | `503` + `Retry-After` | Queue full or Redis down | Retry with backoff | "One moment, please try again" |
-| `503` on `/api/crop` | DocAligner fallback weights are missing and request-time downloads are disabled | Prefetch models into the cache or set `BLITZID_API_CROP_ALLOW_DOWNLOADS=1` | "A quick retry — our service is not ready" |
+| `503` on `/v1/crop` | DocAligner fallback weights are missing and request-time downloads are disabled | Prefetch models into the cache or set `BLITZID_API_CROP_ALLOW_DOWNLOADS=1` | "A quick retry — our service is not ready" |
 | Document row `mismatch` | A misread character or an altered card | Retake, or human review with both values | "Let's double-check this document together" |
 | Photo row `mismatch` | The photo does not look like the document's person, or the model is wrong about a tricky portrait (artwork, heavy filters) | Human review. Never auto-reject on this alone | "Please take a fresh selfie in good light" |
 | Any row `partial` | Near-match: multi-part names, age inside the slack, an `X` sex marker | Your call; usually continue | (nothing) |

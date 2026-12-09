@@ -15,8 +15,8 @@ is stored.
 
 Attribution rules: only requests authenticated for an organization are
 recorded; unauthenticated requests are never attributed to an
-organization. Job polls (``/api/jobs/{job_id}``) and health checks
-(``/api/health``) are excluded from the request metrics. Analysis
+organization. Job polls (``/v1/jobs/{job_id}``) and health checks
+(``/v1/health``) are excluded from the request metrics. Analysis
 outcomes are counted once per terminal job when the worker records the
 result, never when a client polls.
 
@@ -43,13 +43,12 @@ from typing import Any, Literal, Protocol
 from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from blitzid.api._routes import ANALYTICS_EXCLUDED_ROUTES
 from blitzid.exceptions import BlitzIDError
 
 _LOG = logging.getLogger(__name__)
 
 ANALYTICS_RETENTION_DAYS = 90
-ANALYZE_ROUTE = "/api/analyze"
-ANALYTICS_EXCLUDED_ROUTES = frozenset({"/api/jobs/{job_id}", "/api/health"})
 
 RequestCategory = Literal[
     "success_2xx",

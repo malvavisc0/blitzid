@@ -73,13 +73,13 @@ def auth_client() -> Any:
 
 
 def test_health_is_public_when_auth_is_enabled(auth_client: TestClient) -> None:
-    response = auth_client.get("/api/health")
+    response = auth_client.get("/v1/health")
     assert response.status_code == 200
     assert response.json()["auth"] is True
 
 
 def test_protected_route_requires_a_key(auth_client: TestClient) -> None:
-    response = auth_client.post("/api/analyze")
+    response = auth_client.post("/v1/analyze")
     assert response.status_code == 401
     assert response.json() == {
         "error": {
@@ -90,11 +90,11 @@ def test_protected_route_requires_a_key(auth_client: TestClient) -> None:
 
 
 def test_jobs_route_requires_a_key(auth_client: TestClient) -> None:
-    assert auth_client.get("/api/jobs/abc").status_code == 401
+    assert auth_client.get("/v1/jobs/abc").status_code == 401
 
 
 def test_valid_key_reaches_normal_validation(auth_client: TestClient) -> None:
-    response = auth_client.post("/api/analyze", headers={"Authorization": VALID_KEY})
+    response = auth_client.post("/v1/analyze", headers={"Authorization": VALID_KEY})
     assert response.status_code == 422
 
 
@@ -102,7 +102,7 @@ def test_plan_and_rate_errors_are_structured(auth_client: TestClient) -> None:
     auth_client.app.state.api_auth = FakeAuth(
         SaasError(403, "plan_required", "An active plan is required.")
     )
-    response = auth_client.post("/api/analyze", headers={"Authorization": VALID_KEY})
+    response = auth_client.post("/v1/analyze", headers={"Authorization": VALID_KEY})
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "plan_required"
 
@@ -111,7 +111,7 @@ def test_plan_and_rate_errors_are_structured(auth_client: TestClient) -> None:
             429, "quota_exceeded", "Monthly request limit reached.", retry_after=42
         )
     )
-    response = auth_client.post("/api/analyze", headers={"Authorization": VALID_KEY})
+    response = auth_client.post("/v1/analyze", headers={"Authorization": VALID_KEY})
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "42"
     assert response.json()["error"]["code"] == "quota_exceeded"
@@ -124,10 +124,10 @@ def test_auth_unavailable_fails_closed(auth_client: TestClient) -> None:
         ),
         ready=False,
     )
-    response = auth_client.post("/api/analyze", headers={"Authorization": VALID_KEY})
+    response = auth_client.post("/v1/analyze", headers={"Authorization": VALID_KEY})
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "auth_unavailable"
-    health = auth_client.get("/api/health")
+    health = auth_client.get("/v1/health")
     assert health.status_code == 503
     assert health.json()["auth"] is False
 
@@ -156,14 +156,14 @@ def test_usage_is_recorded_after_the_response(auth_client: TestClient) -> None:
     fake = UsageFakeAuth()
     auth_client.app.state.api_auth = fake
     response = auth_client.post(
-        "/api/liveness/challenge", headers={"Authorization": VALID_KEY}
+        "/v1/liveness/challenge", headers={"Authorization": VALID_KEY}
     )
     assert response.status_code == 200
     assert fake.recorded == [
         (
             {"key_id": "key_id", "org_id": "org-test"},
             datetime(2027, 1, 1, tzinfo=UTC),
-            "/api/liveness/challenge",
+            "/v1/liveness/challenge",
         )
     ]
 
@@ -188,7 +188,7 @@ def test_authorization_parsing() -> None:
 def test_self_hosted_default_remains_open() -> None:
     app = create_app(store=MemoryJobStore(), engines=_stub_engines())
     with TestClient(app) as client:
-        response = client.post("/api/analyze")
+        response = client.post("/v1/analyze")
         assert response.status_code == 422
 
 
@@ -346,13 +346,13 @@ def test_job_polling_is_free_and_unrecorded(auth_client: TestClient) -> None:
     fake = UsageFakeAuth()
     auth_client.app.state.api_auth = fake
     response = auth_client.get(
-        "/api/jobs/some-job", headers={"Authorization": VALID_KEY}
+        "/v1/jobs/some-job", headers={"Authorization": VALID_KEY}
     )
     assert response.status_code in {200, 404, 410}
     assert fake.recorded == []
     assert fake.charge_flags == [False]
 
-    auth_client.post("/api/liveness/challenge", headers={"Authorization": VALID_KEY})
+    auth_client.post("/v1/liveness/challenge", headers={"Authorization": VALID_KEY})
     assert len(fake.recorded) == 1
     assert fake.charge_flags == [False, True]
 
@@ -367,7 +367,7 @@ def test_key_record_without_an_organization_fails_closed(
             return {"key_id": "key-id"}, datetime(2027, 1, 1, tzinfo=UTC)
 
     auth_client.app.state.api_auth = OrglessAuth()
-    response = auth_client.post("/api/analyze", headers={"Authorization": VALID_KEY})
+    response = auth_client.post("/v1/analyze", headers={"Authorization": VALID_KEY})
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "auth_unavailable"
 
@@ -414,7 +414,7 @@ def _org_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
 
 def _submit_job(client: TestClient, key: str) -> str:
     response = client.post(
-        "/api/analyze",
+        "/v1/analyze",
         files={"image": ("doc.png", _tiny_image_bytes(), "image/png")},
         data={"types": "face"},
         headers={"Authorization": key},
@@ -424,7 +424,7 @@ def _submit_job(client: TestClient, key: str) -> str:
 
 
 def _poll_job(client: TestClient, key: str, job_id: str) -> Any:
-    return client.get(f"/api/jobs/{job_id}", headers={"Authorization": key})
+    return client.get(f"/v1/jobs/{job_id}", headers={"Authorization": key})
 
 
 def _finish_job(client: TestClient, job_id: str) -> None:
@@ -531,7 +531,7 @@ def test_organization_comes_from_the_key_not_the_request(
 ) -> None:
     with _org_client(monkeypatch) as client:
         response = client.post(
-            "/api/analyze",
+            "/v1/analyze",
             files={"image": ("doc.png", _tiny_image_bytes(), "image/png")},
             data={"types": "face", "org": "org-b"},
             headers={"Authorization": KEY_A, "X-Organization": "org-b"},

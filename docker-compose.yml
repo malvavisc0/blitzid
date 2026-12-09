@@ -92,7 +92,7 @@ services:
       BLITZID_API_REDIS_URL: redis://redis:6379/0
       BLITZID_MODELS_DIR: /models
       # Structured extraction and tracing switch on when these are set;
-      # empty leaves those engines off and /health says so.
+      # empty leaves those engines off and /v1/health says so.
       BLITZID_LLM_BASE_URL: ${BLITZID_LLM_BASE_URL:-}
       BLITZID_LLM_API_KEY: ${BLITZID_LLM_API_KEY:-}
       BLITZID_LLM_MODEL: ${BLITZID_LLM_MODEL:-}
@@ -128,7 +128,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/v1/health', timeout=3).status == 200 else 1)",
         ]
       interval: 30s
       timeout: 5s

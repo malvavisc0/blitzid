@@ -104,6 +104,9 @@ services:
       BLITZID_API_MAX_QUEUED_JOBS: ${BLITZID_API_MAX_QUEUED_JOBS:-50}
       BLITZID_API_MAX_CONCURRENT_JOBS: ${BLITZID_API_MAX_CONCURRENT_JOBS:-2}
       BLITZID_API_JOB_LEASE_SECONDS: ${BLITZID_API_JOB_LEASE_SECONDS:-120}
+      # Off by default: the image bakes the DocAligner fallback weights.
+      # On allows /v1/crop to fetch missing weights at request time.
+      BLITZID_API_CROP_ALLOW_DOWNLOADS: ${BLITZID_API_CROP_ALLOW_DOWNLOADS:-0}
       # Hosted key enforcement. Off by default for self-hosting; the
       # hosted deployment sets BLITZID_API_AUTH_REQUIRED=1 and runs the
       # web migrations against the same Postgres.

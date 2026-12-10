@@ -145,7 +145,7 @@ def _date_field(elements: Mapping[str, str], tag: str, label: str) -> date:
     raw = _field(elements, tag, label)
     parsed = parse_date(raw)
     if not isinstance(parsed, date):
-        raise BarcodeError(f"invalid {label} ({tag}): {raw!r} is not a real date")
+        raise BarcodeError(f"invalid {label} ({tag}): not a real date")
     return parsed
 
 
@@ -198,7 +198,7 @@ def _parse_subfile(text: str, offset: int, length: int) -> Mapping[str, str]:
     elements: dict[str, str] = {}
     for line in body.split("\n"):
         if len(line) < 3:
-            raise BarcodeError(f"malformed AAMVA element: {line!r}")
+            raise BarcodeError("malformed AAMVA element: line too short")
         tag = line[:3]
         if tag in elements:
             raise BarcodeError(f"duplicate AAMVA element: {tag}")
@@ -300,6 +300,11 @@ def _parse_aamva(text: str) -> BarcodeRecord:
         BarcodeError: If the header, subfile directory, or a mandatory
             field is missing or malformed.
     """
+    # Gate the identity-bearing elements used by BarcodeRecord. The
+    # full edition/card-type mandatory table includes more tags (for
+    # example DAU height); those are retained in extra_tags when present
+    # but are not required here so older/non-conforming jurisdictions
+    # still read.
     jurisdiction, version, jurisdiction_version, subfiles = _parse_header(text)
     primary, extra = _merge(subfiles, version)
     family_name, given_name, middle_name = _names(version, primary)
@@ -352,9 +357,9 @@ class BarcodeReader:
     def read(self, image_input: ImageInput) -> BarcodeRecord:
         """Decode and parse the PDF417 barcode from an image.
 
-        Every decoded barcode is tried and the first payload that
+        Every decoded PDF417 barcode is tried and the first payload that
         parses as AAMVA wins, so one corrupt candidate beside a valid
-        code does not fail the read.
+        code does not fail the read. Other symbologies are ignored.
 
         Args:
             image_input: Path, NumPy array (BGR), or PIL Image.
@@ -369,7 +374,9 @@ class BarcodeReader:
                 payload fails validation.
         """
         img = load_image(image_input, self.logger)
-        barcodes = self._zxing.read_barcodes(img)
+        barcodes = self._zxing.read_barcodes(
+            img, formats=self._zxing.BarcodeFormat.PDF417
+        )
         if not barcodes:
             raise BarcodeError("no PDF417 barcode found in the image")
         return self._first_record(barcodes)

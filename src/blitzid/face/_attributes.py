@@ -113,8 +113,15 @@ def to_blob(
 
 
 def _softmax(logits: NDArray[np.floating]) -> NDArray[np.float64]:
-    """Softmax over one head's logits."""
-    scores = np.exp(logits - np.max(logits))
+    """Softmax over one head's logits.
+
+    Raises:
+        ModelError: If the head produced no values or non-finite values.
+    """
+    values = np.asarray(logits, dtype=np.float64)
+    if values.size == 0 or not np.all(np.isfinite(values)):
+        raise ModelError("Model produced non-finite classifier logits")
+    scores = np.exp(values - np.max(values))
     return np.asarray(scores / scores.sum(), dtype=np.float64)
 
 
@@ -225,8 +232,12 @@ class FaceAttributeReader:
             race, race_score = _winning(RACES, race_logits[0])
             gender, gender_score = _winning(GENDERS, gender_logits[0])
             age, age_score = _winning(AGE_GROUPS, age_logits[0])
+        except ModelError:
+            raise
         except Exception as exc:
-            raise ModelError(f"FairFace inference failed: {exc}") from exc
+            raise ModelError(
+                f"FairFace inference failed ({type(exc).__name__})"
+            ) from exc
         return FaceAttributes(
             bbox=bbox,
             confidence=confidence,

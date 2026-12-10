@@ -95,7 +95,10 @@ class FaceDetectorDNN:
     """DNN-based face detector.
 
     Provides detection, extraction, visualization, and batch processing
-    with an optional LRU cache.
+    with an optional LRU cache. The cache is thread-safe, but the
+    underlying OpenCV detector is not reentrant: callers sharing one
+    instance across threads must serialize detection calls (the API uses
+    ``Engines.detector_lock``).
     """
 
     def __init__(
@@ -257,7 +260,12 @@ class FaceDetectorDNN:
             ``(faces, processing_time, cache_hit)``. ``processing_time``
             is the real inference time; cache hits return the elapsed
             cache-lookup time so downstream averages stay honest.
+
+        Raises:
+            BlitzIDError: If *img* is not an HWC uint8 BGR array.
         """
+        if img.ndim != 3 or img.shape[2] != 3 or img.dtype != np.uint8:
+            raise BlitzIDError("detect_from_array requires an HWC uint8 BGR array")
         start = time.time()
         if self._cache is not None:
             key = compute_hash(img)
@@ -287,7 +295,7 @@ class FaceDetectorDNN:
         """Detect faces with landmarks.  Returns list of :class:`Face`."""
         img = load_image(image_input, self.logger)
         faces, _, _ = self.detect_from_array(img)
-        self._log_results(image_input, faces)
+        self._log_results(faces)
         return faces
 
     def detect_face_with_metrics(self, image_input: ImageInput) -> DetectionMetrics:
@@ -296,7 +304,7 @@ class FaceDetectorDNN:
         h, w = img.shape[:2]
 
         faces, processing_time, cache_hit = self.detect_from_array(img)
-        self._log_results(image_input, faces)
+        self._log_results(faces)
 
         return DetectionMetrics(
             faces=faces,
@@ -351,11 +359,11 @@ class FaceDetectorDNN:
                 saved = cv2.imwrite(str(output_path), result)
             except cv2.error as exc:
                 raise BlitzIDError(
-                    f"Could not save visualization to {output_path}: {exc}"
+                    f"Could not save visualization ({type(exc).__name__})"
                 ) from exc
             if not saved:
-                raise BlitzIDError(f"Could not save visualization to {output_path}")
-            self.logger.info("Visualization saved to %s", output_path)
+                raise BlitzIDError("Could not save visualization")
+            self.logger.info("Visualization saved")
 
         return result
 
@@ -379,14 +387,18 @@ class FaceDetectorDNN:
                 results[str(path)] = faces
                 if show_progress:
                     self.logger.info(
-                        "Progress: %d/%d - %s: %d faces",
+                        "Progress: %d/%d - %d faces",
                         idx,
                         total,
-                        path.name,
                         len(faces),
                     )
             except BlitzIDError as e:
-                self.logger.error("Error processing %s: %s", path, e)
+                self.logger.error(
+                    "Error processing image %d/%d (%s)",
+                    idx,
+                    total,
+                    type(e).__name__,
+                )
 
         return results
 
@@ -415,7 +427,7 @@ class FaceDetectorDNN:
             self._detector.setInputSize(size)
             _, raw_faces = self._detector.detect(letterboxed)
         except cv2.error as exc:
-            raise ModelError(f"YuNet inference failed: {exc}") from exc
+            raise ModelError(f"YuNet inference failed ({type(exc).__name__})") from exc
         faces = None if raw_faces is None else np.asarray(raw_faces, dtype=np.float32)
         return map_yunet_faces(faces, scale, (w, h))
 
@@ -474,20 +486,9 @@ class FaceDetectorDNN:
         faces = _apply_nms(faces, self.nms_threshold)
         return faces
 
-    def _log_results(
-        self,
-        image_input: ImageInput,
-        faces: list[Face],
-    ) -> None:
-        if isinstance(image_input, Path):
-            image_name = image_input.name
-        elif isinstance(image_input, str):
-            image_name = Path(image_input).name
-        else:
-            image_name = "image"
-
+    def _log_results(self, faces: list[Face]) -> None:
         if faces:
-            self.logger.info("%d face(s) detected in %s", len(faces), image_name)
+            self.logger.info("%d face(s) detected", len(faces))
             for idx, face in enumerate(faces, 1):
                 x, y, wb, hb = face.bbox
                 self.logger.debug(
@@ -500,4 +501,4 @@ class FaceDetectorDNN:
                     hb,
                 )
         else:
-            self.logger.info("No faces detected: %s", image_name)
+            self.logger.info("No faces detected")

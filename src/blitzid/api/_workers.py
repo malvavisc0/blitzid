@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -92,8 +93,9 @@ class Workers:
         """
         cancelled = threading.Event()
         try:
+            deadline = time.monotonic() + self._config.job_timeout_seconds
             with self._lease_heartbeat(claimed, cancelled):
-                result = run_job(claimed.image, claimed.types, self._engines)
+                result = run_job(claimed.image, claimed.types, self._engines, deadline)
         except _JobCancelled:
             _LOG.warning(
                 "job %s abandoned by this worker (claim lost mid-run)",

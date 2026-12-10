@@ -1,15 +1,11 @@
 """Shared upload validation and image byte codecs for the API.
 
 One code path for /analyze and /crop (not per-endpoint copies): bytes
-are read once, checked against the size cap first, and sniffed by magic
-bytes. Analyze accepts images and small PDFs (page-rasterized in the
-worker); the image-only validators reject PDFs elsewhere. Image
-decodability and dimension bounds are proven with ``cv2.imdecode``
-before anything is stored.
-
-Caveat: Starlette spools request bodies over 1 MB to a transient OS
-temp file that is deleted when the request ends. The spool threshold
-can be raised later if unacceptable.
+are read once, checked against a pre-parse body cap (see the API body
+limit middleware), checked against the size cap again here, and image
+bytes are size-checked from their headers before OpenCV decodes them.
+Analyze accepts images and small PDFs (page-rasterized in the worker);
+the image-only validators reject PDFs elsewhere.
 """
 
 from __future__ import annotations
@@ -20,11 +16,19 @@ import cv2
 import numpy as np
 from fastapi import HTTPException
 
-from blitzid._image import MAX_DIMENSION, MIN_DIMENSION
+from blitzid._image import (
+    MAX_DIMENSION,
+    MIN_DIMENSION,
+    preflight_encoded_image,
+    validate_dimensions,
+)
 from blitzid.api._pdf import is_pdf_bytes, pdf_page_count
 from blitzid.exceptions import ImageError
 
 ACCEPTED_IMAGE_FORMATS = "jpg/png/webp/bmp/tiff"
+#: Longest side of a returned crop/face JPEG. Full-resolution 40 MP
+#: crops produce multi-megabyte base64 fields and are not needed for QC.
+MAX_CROP_RESPONSE_SIDE = 2400
 
 
 def _check_upload_size(data: bytes, max_bytes: int) -> None:
@@ -39,25 +43,53 @@ def decode_image_bytes(data: bytes) -> np.ndarray | None:
     """Decode raw image bytes into a BGR array, or None if undecodable."""
     if not data:
         return None
-    return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    try:
+        return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    except cv2.error:
+        return None
 
 
 def dims_within_bounds(img: np.ndarray) -> bool:
-    """Whether the image dimensions match the library's min/max bounds."""
-    height, width = int(img.shape[0]), int(img.shape[1])
-    return min(height, width) >= MIN_DIMENSION and max(height, width) <= MAX_DIMENSION
+    """Whether the image dimensions match the library's bounds."""
+    try:
+        validate_dimensions(int(img.shape[1]), int(img.shape[0]))
+    except ImageError:
+        return False
+    return True
 
 
-def encode_jpeg_b64(img: np.ndarray) -> str:
+def encode_jpeg_b64(
+    img: np.ndarray,
+    *,
+    max_side: int | None = MAX_CROP_RESPONSE_SIDE,
+) -> str:
     """Encode a BGR array as a base64 JPEG string.
 
+    Args:
+        img: BGR array.
+        max_side: Downscale so the longest side does not exceed this
+            many pixels, or None to encode at full size.
+
     Raises:
-        ImageError: If the JPEG encoder fails.
+        ImageError: If the image is empty or the JPEG encoder fails.
     """
+    if img.size == 0:
+        raise ImageError("cannot encode an empty image as JPEG")
+    encoded = img
+    if max_side is not None:
+        height, width = img.shape[:2]
+        longest = max(height, width)
+        if longest > max_side:
+            scale = max_side / longest
+            encoded = cv2.resize(
+                img,
+                (max(1, round(width * scale)), max(1, round(height * scale))),
+                interpolation=cv2.INTER_AREA,
+            )
     try:
-        ok, buffer = cv2.imencode(".jpg", img)
+        ok, buffer = cv2.imencode(".jpg", encoded, [cv2.IMWRITE_JPEG_QUALITY, 90])
     except cv2.error as e:
-        raise ImageError(f"failed to encode image as JPEG: {e}") from e
+        raise ImageError(f"failed to encode image as JPEG ({type(e).__name__})") from e
     if not ok:
         raise ImageError("failed to encode image as JPEG")
     return base64.b64encode(buffer.tobytes()).decode("ascii")
@@ -85,7 +117,7 @@ def validate_pdf_upload(data: bytes, max_bytes: int) -> int:
     """Validate uploaded PDF bytes and return the page count.
 
     Args:
-        data: Raw upload bytes.
+        data: Raw PDF bytes.
         max_bytes: Upload size cap in bytes.
 
     Returns:
@@ -106,8 +138,11 @@ def validate_pdf_upload(data: bytes, max_bytes: int) -> int:
 def validate_image_upload(data: bytes, max_bytes: int) -> np.ndarray:
     """Validate uploaded image bytes and return the decoded BGR array.
 
+    The header is checked before decoding so a small compressed image
+    cannot force a large decoded allocation.
+
     Args:
-        data: Raw upload bytes.
+        data: Raw image bytes.
         max_bytes: Upload size cap in bytes.
 
     Returns:
@@ -118,7 +153,7 @@ def validate_image_upload(data: bytes, max_bytes: int) -> np.ndarray:
         HTTPException: ``413`` above the size cap, ``415`` for PDF
             uploads (the image-only paths do not take PDFs), ``400`` for
             bytes no OpenCV decoder accepts or images outside the
-            dimension bounds.
+            dimension and pixel bounds.
     """
     _check_upload_size(data, max_bytes)
     if is_pdf_bytes(data):
@@ -127,6 +162,10 @@ def validate_image_upload(data: bytes, max_bytes: int) -> np.ndarray:
             "PDF uploads are not supported here; "
             f"accepted image formats: {ACCEPTED_IMAGE_FORMATS}",
         )
+    try:
+        preflight_encoded_image(data)
+    except ImageError as e:
+        raise HTTPException(400, str(e)) from e
     img = decode_image_bytes(data)
     if img is None or not dims_within_bounds(img):
         raise HTTPException(

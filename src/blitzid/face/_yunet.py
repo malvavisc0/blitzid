@@ -43,7 +43,9 @@ def create_detector(
             YUNET_TOP_K,
         )
     except cv2.error as exc:
-        raise ModelError(f"Failed to load YuNet model {model_path}: {exc}") from exc
+        raise ModelError(
+            f"Failed to load the YuNet model ({type(exc).__name__})"
+        ) from exc
 
 
 def letterbox_image(
@@ -73,26 +75,40 @@ def map_yunet_faces(
     w, h = image_size
     mapped: list[Face] = []
     for row in faces:
-        x, y, bw, bh = (float(value) for value in row[:4])
-        bx1 = max(0, min(int(x / scale), w - 1))
-        by1 = max(0, min(int(y / scale), h - 1))
-        bx2 = max(0, min(int((x + bw) / scale), w))
-        by2 = max(0, min(int((y + bh) / scale), h))
-        if bx2 <= bx1 or by2 <= by1:
-            continue
-
-        landmarks = tuple(
-            (
-                min(max(float(row[4 + 2 * index]) / scale, 0.0), float(w - 1)),
-                min(max(float(row[5 + 2 * index]) / scale, 0.0), float(h - 1)),
-            )
-            for index in range(YUNET_NUM_LANDMARKS)
-        )
-        mapped.append(
-            Face(
-                bbox=(bx1, by1, bx2 - bx1, by2 - by1),
-                confidence=float(row[14]),
-                landmarks=landmarks,
-            )
-        )
+        face = _map_yunet_row(row, scale, w, h)
+        if face is not None:
+            mapped.append(face)
     return mapped
+
+
+def _map_yunet_row(
+    row: NDArray[np.float32], scale: float, width: int, height: int
+) -> Face | None:
+    """Validate and map one YuNet row, or None for a degenerate box."""
+    values = np.asarray(row, dtype=np.float32)
+    if values.size < 4 or not np.all(np.isfinite(values[:4])):
+        raise ModelError("YuNet produced non-finite face output")
+    x, y, bw, bh = (float(value) for value in values[:4])
+    bx1 = max(0, min(int(x / scale), width - 1))
+    by1 = max(0, min(int(y / scale), height - 1))
+    bx2 = max(0, min(int((x + bw) / scale), width))
+    by2 = max(0, min(int((y + bh) / scale), height))
+    if bx2 <= bx1 or by2 <= by1:
+        return None
+    if values.size < 15 or not np.all(np.isfinite(values[:15])):
+        raise ModelError("YuNet produced non-finite face output")
+    confidence = float(values[14])
+    if not 0.0 <= confidence <= 1.0:
+        raise ModelError("YuNet produced an out-of-range confidence")
+    landmarks = tuple(
+        (
+            min(max(float(values[4 + 2 * index]) / scale, 0.0), float(width - 1)),
+            min(max(float(values[5 + 2 * index]) / scale, 0.0), float(height - 1)),
+        )
+        for index in range(YUNET_NUM_LANDMARKS)
+    )
+    return Face(
+        bbox=(bx1, by1, bx2 - bx1, by2 - by1),
+        confidence=confidence,
+        landmarks=landmarks,
+    )

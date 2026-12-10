@@ -67,3 +67,19 @@ class TestMoveCloser:
     def test_static_distance_fails(self) -> None:
         zoomed = [_face(height=60), _face(height=62), _face(height=62)]
         assert verify_action("move_closer", zoomed).verified is False
+
+
+def test_degenerate_landmarks_are_fail_closed() -> None:
+    from blitzid.exceptions import BlitzIDError
+
+    face = Face((10, 10, 50, 50), 0.9, ((20.0, 20.0),) * 5)
+    with pytest.raises(BlitzIDError, match="coincident"):
+        verify_action("smile", [face, face, face])
+
+
+def test_unknown_action_is_rejected() -> None:
+    from blitzid.exceptions import BlitzIDError
+
+    face = _face()
+    with pytest.raises(BlitzIDError, match="unknown liveness action"):
+        verify_action("wave", [face, face, face])  # type: ignore[arg-type]

@@ -29,6 +29,7 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from importlib.metadata import version
+from threading import BoundedSemaphore
 from types import MappingProxyType
 from typing import Annotated, Any
 
@@ -63,6 +64,7 @@ from blitzid.api._jobs import (
     QueueFullError,
     RedisJobStore,
 )
+from blitzid.api._limits import BodySizeLimitMiddleware
 from blitzid.api._liveness import _CHALLENGE_TTL, ChallengeStore
 from blitzid.api._routes import (
     ANALYZE_ROUTE,
@@ -331,6 +333,7 @@ def create_app(
         )
         app_engines = engines if engines is not None else _build_engines()
         app.state.config = config
+        app.state.ingest_semaphore = BoundedSemaphore(config.max_ingest_concurrency)
         app.state.store = job_store
         app.state.engines = app_engines
         app.state.challenges = (
@@ -418,6 +421,8 @@ def create_app(
         )
 
     app.add_middleware(ActivityMiddleware)
+    # Outermost: reject oversized bodies before multipart parsing/spooling.
+    app.add_middleware(BodySizeLimitMiddleware)
     app.state.revision = os.environ.get("BLITZID_BUILD_REVISION") or None
     _register_routes(app)
     return app
@@ -611,8 +616,9 @@ def _register_routes(app: FastAPI) -> None:
         analysis_types = _parse_types(types or [])
         _ensure_engines(analysis_types, request.app.state.engines, request)
         max_bytes = request.app.state.config.max_upload_bytes
-        data = image.file.read(max_bytes + 1)
-        validate_analyze_upload(data, max_bytes)
+        with request.app.state.ingest_semaphore:
+            data = image.file.read(max_bytes + 1)
+            validate_analyze_upload(data, max_bytes)
         job_id = uuid.uuid4().hex
         _submit_safely(request.app.state.store, job_id, data, analysis_types, org)
         return JobCreated(
@@ -692,10 +698,11 @@ def _register_routes(app: FastAPI) -> None:
         if side not in _SIDES:
             raise HTTPException(422, "side must be one of: front, back, unknown")
         max_bytes = request.app.state.config.max_upload_bytes
-        data = image.file.read(max_bytes + 1)
-        img = validate_image_upload(data, max_bytes)
         try:
-            crop, report = request.app.state.cropper.crop(img, side)
+            with request.app.state.ingest_semaphore:
+                data = image.file.read(max_bytes + 1)
+                img = validate_image_upload(data, max_bytes)
+                crop, report = request.app.state.cropper.crop(img, side)
         except ModelError as exc:
             raise HTTPException(
                 503,
@@ -775,22 +782,27 @@ def _register_routes(app: FastAPI) -> None:
         pinned1 = _parse_bbox(face1_bbox, "face1_bbox")
         pinned2 = _parse_bbox(face2_bbox, "face2_bbox")
         config: ApiConfig = request.app.state.config
-        img1 = validate_image_upload(
-            image1.file.read(config.max_upload_bytes + 1), config.max_upload_bytes
-        )
-        img2 = validate_image_upload(
-            image2.file.read(config.max_upload_bytes + 1), config.max_upload_bytes
-        )
-        with engines.detector_lock:
-            faces1 = engines.detector.detect_face_landmarks(img1)
-            faces2 = engines.detector.detect_face_landmarks(img2)
-        try:
-            selected1 = pick_face(faces1, pinned1, label="image1")
-            selected2 = pick_face(faces2, pinned2, label="image2")
-            with engines.verifier_lock:
-                result = engines.verifier.verify_faces(img1, selected1, img2, selected2)
-        except FaceVerificationError as e:
-            raise HTTPException(422, str(e)) from e
+        with request.app.state.ingest_semaphore:
+            img1 = validate_image_upload(
+                image1.file.read(config.max_upload_bytes + 1),
+                config.max_upload_bytes,
+            )
+            img2 = validate_image_upload(
+                image2.file.read(config.max_upload_bytes + 1),
+                config.max_upload_bytes,
+            )
+            with engines.detector_lock:
+                faces1 = engines.detector.detect_face_landmarks(img1)
+                faces2 = engines.detector.detect_face_landmarks(img2)
+            try:
+                selected1 = pick_face(faces1, pinned1, label="image1")
+                selected2 = pick_face(faces2, pinned2, label="image2")
+                with engines.verifier_lock:
+                    result = engines.verifier.verify_faces(
+                        img1, selected1, img2, selected2
+                    )
+            except FaceVerificationError as e:
+                raise HTTPException(422, str(e)) from e
         if threshold is not None:
             result = replace(
                 result, threshold=threshold, verified=result.similarity >= threshold
@@ -902,23 +914,30 @@ def _register_routes(app: FastAPI) -> None:
         if action is None:
             raise HTTPException(410, "challenge unknown, expired, or already used")
         config: ApiConfig = request.app.state.config
-        frames = [
-            validate_image_upload(
-                upload.file.read(config.max_upload_bytes + 1), config.max_upload_bytes
-            )
-            for upload in (frame1, frame2, frame3)
-        ]
         start = time.perf_counter()
-        with engines.detector_lock:
-            found = [engines.detector.detect_face_landmarks(frame) for frame in frames]
-        try:
-            picked = [
-                pick_face(faces, None, label=f"frame {index + 1}")
-                for index, faces in enumerate(found)
+        with request.app.state.ingest_semaphore:
+            frames = [
+                validate_image_upload(
+                    upload.file.read(config.max_upload_bytes + 1),
+                    config.max_upload_bytes,
+                )
+                for upload in (frame1, frame2, frame3)
             ]
-        except FaceVerificationError as e:
-            raise HTTPException(422, str(e)) from e
-        evidence = verify_action(action, picked)
+            with engines.detector_lock:
+                found = [
+                    engines.detector.detect_face_landmarks(frame) for frame in frames
+                ]
+            try:
+                picked = [
+                    pick_face(faces, None, label=f"frame {index + 1}")
+                    for index, faces in enumerate(found)
+                ]
+            except FaceVerificationError as e:
+                raise HTTPException(422, str(e)) from e
+            try:
+                evidence = verify_action(action, picked)
+            except BlitzIDError as e:
+                raise HTTPException(422, str(e)) from e
         return LivenessResponse(
             live=evidence.verified,
             action=action,

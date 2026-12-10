@@ -55,6 +55,8 @@ def _largest_component_centroid(
     memory and CPU independent of the input size at the API's
     10000x10000 bound.
     """
+    if heatmap.ndim != 2 or heatmap.size == 0:
+        return None
     scale = min(1.0, _MAX_HEATMAP_PROCESSING_SIDE / float(max(width, height)))
     work_width = max(1, round(width * scale))
     work_height = max(1, round(height * scale))
@@ -149,8 +151,12 @@ class DocAlignerCornerDetector:
             outputs = self.session.run(
                 [self._output_name], {self._input_name: _preprocess(img)}
             )
+        except ModelError:
+            raise
         except Exception as exc:
-            raise ModelError(f"DocAligner inference failed: {exc}") from exc
+            raise ModelError(
+                f"DocAligner inference failed ({type(exc).__name__})"
+            ) from exc
         heatmaps = np.asarray(outputs[0])
         if heatmaps.ndim != 4 or heatmaps.shape[0] != 1 or heatmaps.shape[1] < 4:
             raise ModelError(

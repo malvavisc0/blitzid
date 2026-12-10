@@ -262,9 +262,14 @@ class PostgresActivitySink:
         """
         cutoff = today - timedelta(days=ANALYTICS_RETENTION_DAYS)
         deleted = 0
+        # Table names come from the fixed tuple above, not from input;
+        # the date is a bound parameter.
         with self._pool.connection() as conn, conn.cursor() as cur:
             for table in ("api_request_daily", "analysis_outcome_daily"):
-                cur.execute(f"DELETE FROM {table} WHERE day < %s", (cutoff,))
+                cur.execute(
+                    f"DELETE FROM {table} WHERE day < %s",  # nosec B608
+                    (cutoff,),
+                )
                 deleted += max(0, cur.rowcount or 0)
         return deleted
 

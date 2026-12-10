@@ -26,11 +26,24 @@ PDF_MAGIC = b"%PDF-"
 MAX_PDF_PAGES = 10
 PDF_DPI = 200
 MAX_PDF_TOTAL_PIXELS = 60_000_000
+#: PDF readers may tolerate junk/whitespace before the header (spec: 1024 bytes).
+PDF_HEADER_WINDOW = 1024
 
 
 def is_pdf_bytes(data: bytes) -> bool:
-    """Return whether *data* starts with the PDF magic marker."""
-    return data[: len(PDF_MAGIC)] == PDF_MAGIC
+    """Return whether *data* contains the PDF header near the start.
+
+    PDF readers accept leading whitespace (and often comments) before
+    the ``%PDF-`` header. Anything else before the header is treated as
+    a non-PDF so an arbitrary image cannot be misclassified by a chance
+    match later in its metadata.
+    """
+    window = data[:PDF_HEADER_WINDOW]
+    index = window.find(PDF_MAGIC)
+    if index < 0:
+        return False
+    prefix = window[:index].lstrip(b"\xef\xbb\xbf \t\r\n")
+    return not prefix or prefix.startswith(b"%")
 
 
 def pdf_page_count(data: bytes) -> int:
@@ -75,6 +88,13 @@ def iter_pdf_pages(data: bytes) -> Generator[np.ndarray, None, None]:
         document.close()
 
 
+def _close(resource: Any) -> None:
+    """Close a PDFium resource if the object supports it."""
+    close = getattr(resource, "close", None)
+    if callable(close):
+        close()
+
+
 def _pdfium() -> Any:
     """Return the lazily imported pypdfium2 module."""
     import pypdfium2 as pdfium
@@ -85,13 +105,26 @@ def _pdfium() -> Any:
 def _render_page(document: PdfDocument, index: int) -> np.ndarray:
     """Render one page, normalizing PDFium failures to ``ImageError``."""
     pdfium = _pdfium()
+    page: PdfPage | None = None
+    bitmap: Any = None
     try:
-        array: np.ndarray | None = document[index].render(scale=PDF_DPI / 72).to_numpy()
+        page = document[index]
+        bitmap = page.render(scale=PDF_DPI / 72)
+        array = bitmap.to_numpy()
     except pdfium.PdfiumError as e:
-        raise ImageError(f"PDF page {index + 1} failed to render: {e}") from e
+        raise ImageError(
+            f"PDF page {index + 1} failed to render ({type(e).__name__})"
+        ) from e
+    finally:
+        if bitmap is not None:
+            _close(bitmap)
+        if page is not None:
+            _close(page)
     if array is None:
         raise ImageError(f"PDF page {index + 1} failed to render")
-    return array
+    # ``to_numpy`` returns a view over a native PDFium bitmap buffer; the
+    # array owns that buffer after the bitmap shell is closed (verified).
+    return np.asarray(array)
 
 
 def _open_pdf(data: bytes) -> PdfDocument:
@@ -105,7 +138,7 @@ def _open_pdf(data: bytes) -> PdfDocument:
     try:
         return pdfium.PdfDocument(data)
     except pdfium.PdfiumError as e:
-        raise ImageError(f"unreadable PDF: {e}") from e
+        raise ImageError(f"unreadable PDF ({type(e).__name__})") from e
 
 
 def _validated_pages(document: PdfDocument) -> int:
@@ -119,14 +152,23 @@ def _validated_pages(document: PdfDocument) -> int:
     try:
         count = len(document)
     except pdfium.PdfiumError as e:
-        raise ImageError(f"unreadable PDF: {e}") from e
+        raise ImageError(f"unreadable PDF ({type(e).__name__})") from e
     if count < 1:
         raise ImageError("PDF has no pages")
     if count > MAX_PDF_PAGES:
         raise ImageError(f"PDF has {count} pages; the limit is {MAX_PDF_PAGES}")
     total_pixels = 0.0
     for index in range(count):
-        total_pixels += _page_pixels(document[index])
+        try:
+            page = document[index]
+        except pdfium.PdfiumError as e:
+            raise ImageError(
+                f"unreadable PDF page {index + 1} ({type(e).__name__})"
+            ) from e
+        try:
+            total_pixels += _page_pixels(page)
+        finally:
+            _close(page)
     if total_pixels > MAX_PDF_TOTAL_PIXELS:
         raise ImageError(
             f"PDF pages render to {total_pixels / 1e6:.0f} MP in total; "
@@ -141,7 +183,7 @@ def _page_pixels(page: PdfPage) -> float:
     try:
         width, height = page.get_size()
     except pdfium.PdfiumError as e:
-        raise ImageError(f"unreadable PDF page: {e}") from e
+        raise ImageError(f"unreadable PDF page ({type(e).__name__})") from e
     pixels_wide = float(width) * PDF_DPI / 72
     pixels_high = float(height) * PDF_DPI / 72
     if not (

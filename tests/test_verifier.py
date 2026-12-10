@@ -7,7 +7,6 @@ available.
 
 from __future__ import annotations
 
-import re
 import shutil
 from pathlib import Path
 from unittest.mock import Mock
@@ -283,10 +282,7 @@ class TestModelDirResolution:
         """A set BLITZID_MODELS_DIR is where the verifier looks for weights."""
         monkeypatch.setenv("BLITZID_MODELS_DIR", str(tmp_path))
         shutil.copy(verifier.detector.model_manager.model_path, tmp_path)
-        with pytest.raises(
-            ModelError,
-            match=re.escape(str(tmp_path / SFACE_MODEL_FILENAME)),
-        ):
+        with pytest.raises(ModelError, match=SFACE_MODEL_FILENAME):
             FaceVerifier(allow_downloads=False)
 
     def test_supplied_detector_dir_is_reused(
@@ -297,10 +293,7 @@ class TestModelDirResolution:
         """SFace weights are looked up next to a supplied detector's."""
         shutil.copy(verifier.detector.model_manager.model_path, tmp_path)
         detector = FaceDetectorDNN(model_dir=tmp_path, allow_downloads=False)
-        with pytest.raises(
-            ModelError,
-            match=re.escape(str(tmp_path / SFACE_MODEL_FILENAME)),
-        ):
+        with pytest.raises(ModelError, match=SFACE_MODEL_FILENAME):
             FaceVerifier(detector=detector, allow_downloads=False)
 
 
@@ -334,3 +327,15 @@ class TestPickFace:
             match="No face found in the pinned region of image2",
         ):
             pick_face(faces, (500, 500, 10, 10), label="image2")
+
+
+def test_degenerate_alignment_is_rejected() -> None:
+    points = np.zeros((5, 2), dtype=np.float32)
+    with pytest.raises(FaceVerificationError, match="spatial spread"):
+        similarity_transform(points, points)
+
+
+def test_similarity_uses_true_cosine_for_unnormalized_vectors() -> None:
+    a = np.array([2.0, 0.0], dtype=np.float32)
+    b = np.array([1.0, 0.0], dtype=np.float32)
+    assert FaceVerifier.similarity(a, b) == pytest.approx(1.0)

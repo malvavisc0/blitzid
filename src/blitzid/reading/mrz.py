@@ -34,6 +34,10 @@ _CHARSET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<")
 _LETTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 _WEIGHTS = (7, 3, 1)
 _LINE_COUNT: Mapping[int, int] = MappingProxyType({30: 3, 36: 2, 44: 2})
+#: Only the bottom-most N shape-matching lines per layout are tried.
+MAX_MRZ_CANDIDATE_LINES = 12
+#: Failed candidate messages included in the final error (the rest are counted).
+MAX_MRZ_ERROR_DETAILS = 5
 
 # Obvious OCR confusions: one-to-one between digits and the letters
 # they are misread from. A digit in a letters-only field can only be
@@ -165,7 +169,7 @@ def _verify_letters(label: str, code: str) -> str:
     code = _fix_letters(code)
     letters = code.rstrip("<")
     if not letters or not all(ch in _LETTERS for ch in letters):
-        raise MRZError(f"invalid {label}: {code!r}")
+        raise MRZError(f"invalid {label}")
     return code
 
 
@@ -185,13 +189,32 @@ def _verify_date(label: str, yymmdd: str) -> str:
     try:
         datetime.strptime(yymmdd, "%y%m%d")
     except ValueError as e:
-        raise MRZError(f"invalid {label}: {yymmdd!r} is not a real date") from e
+        raise MRZError(f"invalid {label}: not a real date") from e
     return yymmdd
 
 
 def _fillers_to_spaces(text: str) -> str:
     """Turn '<' fillers into single spaces, dropping empty parts."""
     return " ".join(part for part in text.split("<") if part)
+
+
+def _verify_name(label: str, field: str) -> str:
+    """Resolve OCR confusions and verify a name field's alphabet.
+
+    Names may contain single '<' fillers inside the field (a filler in
+    the middle of a name is a space) and '<<' as the surname/given-name
+    separator. Digits can only be their paired OCR confusion; anything
+    else (including unmapped digits such as 3, 4, 7, 9) is rejected.
+
+    Raises:
+        MRZError: If the field contains a non-letter after confusion
+            repair, or has no letters at all.
+    """
+    fixed = _fix_letters(field)
+    letters = fixed.replace("<", "")
+    if not letters or not all(ch in _LETTERS for ch in letters):
+        raise MRZError(f"invalid {label}")
+    return fixed
 
 
 def _parse_name(field: str) -> tuple[str, str]:
@@ -210,7 +233,7 @@ def _normalize_sex(sex: str) -> str:
     """
     sex = _fix_letters(sex)
     if sex not in {"M", "F", "<"}:
-        raise MRZError(f"invalid sex character: {sex!r}")
+        raise MRZError("invalid sex character")
     return "X" if sex == "<" else sex
 
 
@@ -233,10 +256,11 @@ def _select_mrz_lines(texts: list[OCRText]) -> Iterator[list[str]]:
 
     Candidates are lines of exactly 30, 36, or 44 characters over the
     MRZ charset, re-assembled top-to-bottom by bbox y (the reader sorts
-    by confidence, not position). For each length, every combination
-    of the required line count is yielded bottom-most first, so a
-    stray OCR line above, between, or below the zone cannot displace
-    real MRZ lines without a validation attempt.
+    by confidence, not position). MRZ lines are the bottom of the
+    document, so only the bottom-most ``MAX_MRZ_CANDIDATE_LINES`` lines
+    per layout are considered. That bound matters: all combinations of
+    attacker-controlled OCR lines would otherwise be cubic (a page of
+    100 matching lines is 161,700 parse attempts, 500 is 20.7 M).
     """
     candidates: list[tuple[int, str]] = []
     for text in texts:
@@ -246,6 +270,7 @@ def _select_mrz_lines(texts: list[OCRText]) -> Iterator[list[str]]:
     candidates.sort()
     for length, count in _LINE_COUNT.items():
         group = [(y, text) for y, text in candidates if len(text) == length]
+        group = group[-MAX_MRZ_CANDIDATE_LINES:]
         for combo in combinations(reversed(group), count):
             yield [text for _, text in sorted(combo)]
 
@@ -257,13 +282,21 @@ def _read_mrz(texts: list[OCRText]) -> MRZRecord:
         MRZError: If there is no candidate group or none validates.
     """
     errors: list[str] = []
+    attempts = 0
     for lines in _select_mrz_lines(texts):
+        attempts += 1
         try:
             return _parse(lines)
         except MRZError as e:
-            errors.append(str(e))
+            message = str(e)
+            if message not in errors and len(errors) < MAX_MRZ_ERROR_DETAILS:
+                errors.append(message)
     if errors:
-        raise MRZError(f"no valid MRZ: {'; '.join(errors)}")
+        summary = "; ".join(errors)
+        remaining = attempts - len(errors)
+        if remaining > 0:
+            summary += f"; {remaining} more candidate(s) failed"
+        raise MRZError(f"no valid MRZ: {summary}")
     raise MRZError("no MRZ found among OCR text lines")
 
 
@@ -342,7 +375,7 @@ def _parse_td1(l1: str, l2: str, l3: str) -> MRZRecord:
         + optional2,
         l2[29],
     )
-    surname, given_names = _parse_name(_fix_letters(l3))
+    surname, given_names = _parse_name(_verify_name("TD1 name", l3))
     return MRZRecord(
         mrz_type="TD1",
         document_code=code,
@@ -387,7 +420,7 @@ def _parse_td2(l1: str, l2: str) -> MRZRecord:
         + optional_data,
         l2[35],
     )
-    surname, given_names = _parse_name(_fix_letters(l1[5:36]))
+    surname, given_names = _parse_name(_verify_name("TD2 name", l1[5:36]))
     return MRZRecord(
         mrz_type="TD2",
         document_code=code,
@@ -432,7 +465,7 @@ def _parse_td3(l1: str, l2: str) -> MRZRecord:
         + optional_check,
         l2[43],
     )
-    surname, given_names = _parse_name(_fix_letters(l1[5:44]))
+    surname, given_names = _parse_name(_verify_name("TD3 name", l1[5:44]))
     return MRZRecord(
         mrz_type="TD3",
         document_code=code,

@@ -26,7 +26,7 @@ from numpy.typing import NDArray
 
 from blitzid._image import ImageInput, load_image
 from blitzid._models import ModelManager
-from blitzid.exceptions import ModelError
+from blitzid.exceptions import ImageError, ModelError
 from blitzid.face._attributes import _softmax
 from blitzid.face._face import Face
 from blitzid.face.detector import FaceDetectorDNN
@@ -74,6 +74,8 @@ def _crop_patch(
     """
     height, width = img.shape[:2]
     x, y, box_w, box_h = bbox
+    if height < 2 or width < 2 or box_w <= 0 or box_h <= 0:
+        raise ImageError("Face box is empty or outside the image")
     scale = min((height - 1) / box_h, min((width - 1) / box_w, ANTISPOOF_CROP_SCALE))
     new_w, new_h = box_w * scale, box_h * scale
     center_x, center_y = box_w / 2 + x, box_h / 2 + y
@@ -187,8 +189,12 @@ class AntiSpoofReader:
         try:
             logits = self.session.run(None, {self._input_name: blob})[0][0]
             paper, live, screen = _softmax(logits)
+        except ModelError:
+            raise
         except Exception as exc:
-            raise ModelError(f"MiniFASNet inference failed: {exc}") from exc
+            raise ModelError(
+                f"MiniFASNet inference failed ({type(exc).__name__})"
+            ) from exc
         return AntiSpoofResult(
             bbox=bbox,
             confidence=confidence,

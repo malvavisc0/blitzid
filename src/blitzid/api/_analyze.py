@@ -17,7 +17,7 @@ from typing import Any, cast
 
 import numpy as np
 
-from blitzid._image import crop_with_padding
+from blitzid._image import crop_with_padding, preflight_encoded_image
 from blitzid.api._pdf import is_pdf_bytes, iter_pdf_pages
 from blitzid.api._upload import decode_image_bytes, dims_within_bounds, encode_jpeg_b64
 from blitzid.exceptions import BlitzIDError, ModelError
@@ -67,14 +67,27 @@ class Engines:
     structured_lock: Lock = field(default_factory=Lock)
 
 
-def run_job(image: bytes, types: list[str], engines: Engines) -> dict[str, Any]:
+def _check_deadline(deadline: float | None) -> None:
+    """Raise when a job has exceeded its wall-clock budget."""
+    if deadline is not None and time.monotonic() > deadline:
+        raise BlitzIDError("analysis deadline exceeded")
+
+
+def run_job(
+    image: bytes,
+    types: list[str],
+    engines: Engines,
+    deadline: float | None = None,
+) -> dict[str, Any]:
     """Run the requested analyses and build the result dict.
 
     Per-section failures (``BlitzIDError`` subclasses) are captured as
     section errors; other sections still return. A per-job memo shares
     detection, OCR, and LLM results between sections that need them.
     PDF bytes are rasterized per page and each page runs through the
-    same path.
+    same path. When *deadline* (a ``time.monotonic`` value) has passed,
+    the job fails with ``analysis deadline exceeded`` instead of
+    grinding on.
 
     Returns:
         For image bytes, ``{"state": "done", "<type>": <section>, ...}``;
@@ -83,20 +96,33 @@ def run_job(image: bytes, types: list[str], engines: Engines) -> dict[str, Any]:
         section per requested type per image or page.
     """
     if is_pdf_bytes(image):
-        return _run_pdf_job(image, types, engines)
-    img = decode_image_bytes(image)
-    if img is None or not dims_within_bounds(img):
-        return {"state": "failed", "error": "stored image bytes failed validation"}
-    return {"state": "done", **_run_sections(img, types, engines)}
+        return _run_pdf_job(image, types, engines, deadline)
+    try:
+        _check_deadline(deadline)
+        preflight_encoded_image(image)
+        img = decode_image_bytes(image)
+        if img is None or not dims_within_bounds(img):
+            return {"state": "failed", "error": "stored image bytes failed validation"}
+        return {"state": "done", **_run_sections(img, types, engines, deadline)}
+    except BlitzIDError as e:
+        return {"state": "failed", "error": str(e)}
 
 
-def _run_pdf_job(image: bytes, types: list[str], engines: Engines) -> dict[str, Any]:
+def _run_pdf_job(
+    image: bytes,
+    types: list[str],
+    engines: Engines,
+    deadline: float | None = None,
+) -> dict[str, Any]:
     """Rasterize a PDF page-by-page and release each page after analysis."""
     pages = iter_pdf_pages(image)
     result: list[dict[str, Any]] = []
     try:
         for number, page in enumerate(pages, start=1):
-            result.append({"page": number, **_run_sections(page, types, engines)})
+            _check_deadline(deadline)
+            result.append(
+                {"page": number, **_run_sections(page, types, engines, deadline)}
+            )
     except BlitzIDError as e:
         return {"state": "failed", "error": str(e)}
     finally:
@@ -105,12 +131,16 @@ def _run_pdf_job(image: bytes, types: list[str], engines: Engines) -> dict[str, 
 
 
 def _run_sections(
-    img: np.ndarray, types: list[str], engines: Engines
+    img: np.ndarray,
+    types: list[str],
+    engines: Engines,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
     """Build one image's sections, one entry per requested type."""
     memo: dict[str, Any] = {}
     sections: dict[str, Any] = {}
     for analysis_type in dict.fromkeys(types):
+        _check_deadline(deadline)
         sections[analysis_type] = _run_section(analysis_type, img, engines, memo)
     return sections
 

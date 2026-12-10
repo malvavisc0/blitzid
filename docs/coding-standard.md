@@ -57,8 +57,9 @@ Inputs are file paths, NumPy arrays (BGR), or PIL Images. Face outputs are
 - Python 3.12+ (CI: 3.12/3.13/3.14), uv, pyproject.toml (hatchling backend,
   src layout, `py.typed`).
 - Core deps: numpy, onnxruntime (CPU), opencv-python-headless>=5,
-  platformdirs, pydantic, rapidocr, pydantic-ai, httpx2, langfuse, zxing-cpp,
-  omegaconf.
+  pillow (header-only encoded-image size checks before decode),
+  platformdirs, pydantic, rapidocr, pydantic-ai, httpx2, langfuse,
+  zxing-cpp, omegaconf.
 - Extras: `api` (FastAPI service), `scripts` (demo/benchmark tools), `dev`
   (tests, lint, types, API test deps). See `pyproject.toml` for exact lists.
 - Tooling: mypy strict; ruff (line-length 88, target py312; E, W, F, I, UP, B,
@@ -191,9 +192,11 @@ Checklist:
 
 ### Imports and dependencies
 
-- Heavy/optional imports (PIL, rapidocr, pydantic-ai/httpx2, langfuse,
-  zxing-cpp) are lazy-imported inside functions and guarded. A missing core
-  dependency is a broken install; PIL remains optional.
+- Heavy imports (PIL, rapidocr, pydantic-ai/httpx2, langfuse, zxing-cpp)
+  are lazy-imported inside functions and guarded: a missing core
+  dependency is a broken install and raises `BlitzIDError` with an
+  install hint (PIL included — it preflights encoded-image headers
+  before OpenCV decodes pixels).
 - Extras (`fastapi`, `redis`, ...) are imported only inside
   `src/blitzid/api/`; core modules must not require them.
 - No circular imports. Use `TYPE_CHECKING` for type-only imports.

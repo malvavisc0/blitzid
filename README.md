@@ -408,13 +408,18 @@ code still carrying the verdict.
 Privacy: after HTTP parsing, job payloads and results live in RAM. They
 are stored as raw image bytes (never base64-inflated), Redis runs with
 persistence disabled, and results are claim-once and TTL-bounded.
-Starlette may spool multipart uploads over 1 MiB through temporary
-files before the endpoint receives them; those files are removed when
-the request ends. Worst-case Redis memory is bounded
-by the upload cap times the queue and TTL windows. Knobs live in
+The body-limit middleware rejects declared-oversized bodies before
+Starlette parses them and aborts chunked bodies while they stream, so a
+client cannot spool unlimited multipart data; a per-process ingest
+semaphore bounds simultaneous decodes. Accepting a body is not a
+promise that it will decode: encoded image
+headers are size-checked before OpenCV allocates pixels, with a 40 MP
+decoded-pixel budget. Worst-case Redis memory is bounded by the upload
+cap times the queue and TTL windows. Knobs live in
 [`.env.example`](.env.example) (`BLITZID_API_REDIS_URL`,
 `BLITZID_API_MAX_UPLOAD_MB`, `BLITZID_API_JOB_TTL_SECONDS`,
 `BLITZID_API_MAX_QUEUED_JOBS`, `BLITZID_API_MAX_CONCURRENT_JOBS`,
+`BLITZID_API_MAX_INGEST_CONCURRENCY`, `BLITZID_API_JOB_TIMEOUT_SECONDS`,
 `BLITZID_API_JOB_LEASE_SECONDS`, `BLITZID_API_CROP_ALLOW_DOWNLOADS`,
 `BLITZID_API_AUTH_LOOKUP_LIMIT_PER_MINUTE`). Every `v*` tag push publishes
 `ghcr.io/malvavisc0/blitzid` (amd64), gated on the full CI gate plus a

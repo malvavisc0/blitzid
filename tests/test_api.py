@@ -2305,3 +2305,48 @@ class TestRealEngines:
             assert record["mrz_type"] == "TD1"
             assert record["surname"] == "DE BRUIJN"
             assert record["given_names"] == "WILLEKE LISELOTTE"
+
+
+class TestIngestLimits:
+    def test_oversized_body_is_rejected_before_parsing(self) -> None:
+        client = _client()
+        response = _submit(client, data=b"x" * (22 * 1024 * 1024))
+        assert response.status_code == 413
+        assert "upload limit" in response.json()["detail"]
+
+    def test_image_bomb_rejected_before_decoder(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        png_header_factory: Callable[[int, int], bytes],
+    ) -> None:
+        from fastapi import HTTPException
+
+        from blitzid.api import _upload
+
+        def boom(_data: bytes) -> None:
+            raise AssertionError("decoder must not run for an oversized header")
+
+        monkeypatch.setattr(_upload, "decode_image_bytes", boom)
+        data = png_header_factory(8000, 8000)
+        with pytest.raises(HTTPException) as excinfo:
+            _upload.validate_image_upload(data, 20 * 1024 * 1024)
+        assert excinfo.value.status_code == 400
+
+    def test_crop_response_jpeg_is_bounded(self) -> None:
+        from blitzid.api._upload import encode_jpeg_b64
+
+        img = np.zeros((3000, 4000, 3), dtype=np.uint8)
+        data = encode_jpeg_b64(img)
+        decoded = cv2.imdecode(
+            np.frombuffer(base64.b64decode(data), np.uint8), cv2.IMREAD_COLOR
+        )
+        assert max(decoded.shape[:2]) <= 2400
+
+
+def test_job_deadline_is_enforced() -> None:
+    from blitzid.api._analyze import run_job
+
+    engines = Engines(detector=None, ocr_reader=None, mrz_reader=None)
+    result = run_job(b"not-an-image", ["face"], engines, deadline=time.monotonic() - 1)
+    assert result["state"] == "failed"
+    assert "deadline" in result["error"]

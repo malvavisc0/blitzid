@@ -525,3 +525,29 @@ class TestDecodeRoundTrip:
         reader = BarcodeReader(log_level=logging.WARNING)
         with pytest.raises(BarcodeError, match="no AAMVA payload"):
             reader.read(self._encode("garbage, not a license"))
+
+
+class TestAdversarialInputs:
+    def test_invalid_date_does_not_echo_raw_value(self) -> None:
+        with pytest.raises(BarcodeError) as excinfo:
+            _parse_aamva(_payload("08", elements=_elements("08", birth="02301990")))
+        assert "02301990" not in str(excinfo.value)
+        assert "not a real date" in str(excinfo.value)
+
+    def test_malformed_element_does_not_echo_line(self) -> None:
+        payload = _assemble("08", "636014", "00", [("DL", "DCSDOE\nXX")])
+        with pytest.raises(BarcodeError) as excinfo:
+            _parse_aamva(payload)
+        assert "XX" not in str(excinfo.value)
+        assert "malformed AAMVA element" in str(excinfo.value)
+
+    def test_qr_code_with_aamva_text_is_ignored(self) -> None:
+        reader = BarcodeReader(log_level=logging.WARNING)
+        image = np.asarray(
+            zxingcpp.create_barcode(
+                "@\n\x1e\rANSI 636014080001DL",
+                format=zxingcpp.BarcodeFormat.QRCode,
+            ).to_image()
+        )
+        with pytest.raises(BarcodeError, match="no PDF417"):
+            reader.read(image)

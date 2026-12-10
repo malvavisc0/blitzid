@@ -247,3 +247,64 @@ class TestMapYunetFaces:
 
     def test_no_faces(self) -> None:
         assert map_yunet_faces(None, scale=1.0, image_size=(100, 100)) == []
+
+
+class TestNonFiniteYuNetOutput:
+    def _row(self, values: list[float]) -> np.ndarray:
+        return np.asarray([values], dtype=np.float32)
+
+    def test_non_finite_row_raises_model_error(self) -> None:
+        from blitzid.exceptions import ModelError
+
+        row = self._row([10, 10, 20, 20, *([np.nan] * 10), 0.9])
+        with pytest.raises(ModelError, match="non-finite"):
+            map_yunet_faces(row, scale=1.0, image_size=(100, 100))
+
+    def test_out_of_range_confidence_raises_model_error(self) -> None:
+        from blitzid.exceptions import ModelError
+
+        row = self._row([10, 10, 20, 20, *([20.0] * 10), 1.5])
+        with pytest.raises(ModelError, match="confidence"):
+            map_yunet_faces(row, scale=1.0, image_size=(100, 100))
+
+
+class TestLRUCacheThreadSafety:
+    def test_concurrent_clear_and_put_never_corrupt_cache(self) -> None:
+        import sys
+        import threading
+
+        old_interval = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
+        cache = LRUCache(1)
+        errors: list[BaseException] = []
+
+        def worker(worker_id: int) -> None:
+            face = Face((0, 0, 10, 10), 0.9)
+            try:
+                for index in range(5000):
+                    if index % 7 == 0:
+                        cache.clear()
+                    elif index % 2 == 0:
+                        cache.put(f"{worker_id}-{index}", [face])
+                    else:
+                        cache.get("missing")
+            except BaseException as exc:
+                errors.append(exc)
+
+        try:
+            threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            sys.setswitchinterval(old_interval)
+        assert errors == []
+
+
+def test_detect_from_array_rejects_float_input() -> None:
+    from blitzid.face.detector import FaceDetectorDNN
+
+    detector = FaceDetectorDNN(enable_cache=False, log_level=50)
+    with pytest.raises(BlitzIDError, match="uint8"):
+        detector.detect_from_array(np.zeros((100, 100, 3), dtype=np.float32))

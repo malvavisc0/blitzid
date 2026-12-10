@@ -10,11 +10,24 @@ valid in both shapes (a US date) keeps the US reading.
 from __future__ import annotations
 
 import contextlib
-from datetime import datetime
+from datetime import date, datetime
+from typing import overload
 
 __all__ = ["parse_date"]
 
 _DATE_FORMATS = ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%m%d%Y", "%Y%m%d")
+
+
+@overload
+def parse_date(value: str) -> date | str: ...
+
+
+@overload
+def parse_date(value: date) -> date: ...
+
+
+@overload
+def parse_date(value: object) -> object: ...
 
 
 def parse_date(value: object) -> object:

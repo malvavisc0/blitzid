@@ -72,6 +72,8 @@ available; see [`../web/README.md`](../web/README.md) for those variables.
 | `BLITZID_API_JOB_TTL_SECONDS` | no (900) | how long results live |
 | `BLITZID_API_MAX_QUEUED_JOBS` | no (50) | queue depth before `503` |
 | `BLITZID_API_MAX_CONCURRENT_JOBS` | no (2) | worker threads |
+| `BLITZID_API_MAX_INGEST_CONCURRENCY` | no (2) | simultaneous upload decodes/crops per process |
+| `BLITZID_API_JOB_TIMEOUT_SECONDS` | no (300) | wall-clock job budget (checked between sections/pages) |
 | `BLITZID_API_JOB_LEASE_SECONDS` | no (120) | crash-recovery lease |
 | `BLITZID_API_CROP_ALLOW_DOWNLOADS` | no (0) | allow `/v1/crop` to fetch the DocAligner fallback at request time; production images bake it |
 | `BLITZID_MODELS_DIR` | no (`/models`) | where the baked weights live |

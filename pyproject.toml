@@ -31,6 +31,8 @@ classifiers = [
 # ── Core dependencies (always installed) ───────────────────
 dependencies = [
     "numpy",
+    # Header-only image dimension checks before OpenCV decodes pixels.
+    "pillow",
     "onnxruntime",
     "opencv-python-headless>=5",
     "platformdirs",
@@ -153,11 +155,11 @@ python_version = "3.12"
 strict = true
 
 [[tool.mypy.overrides]]
-# Lazy/optional imports (PIL in _image.py, rapidocr in ocr.py,
-# pydantic-ai + httpx2 in structurize.py, langfuse + opentelemetry in
-# _observability.py, pypdfium2 in api/_pdf.py). rapidocr, zxing-cpp, and
-# pypdfium2 have no type stubs; PIL and the observability stack are only
-# present in some installs.
+# Lazy imports (PIL in _image.py, rapidocr in ocr.py, pydantic-ai +
+# httpx2 in structurize.py, langfuse + opentelemetry in
+# _observability.py, pypdfium2 in api/_pdf.py). rapidocr, zxing-cpp,
+# pypdfium2, and PIL have no type stubs; pypdfium2 ships only with the
+# api extra.
 module = [
     "PIL",
     "PIL.*",

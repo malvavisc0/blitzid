@@ -90,14 +90,42 @@ class TestModelManager:
         mgr = ModelManager(tmp_path, logger, allow_downloads=False)
         with pytest.raises(ModelError, match="Missing model file") as excinfo:
             mgr.ensure_model_exists()
-        assert str(mgr.model_path) in str(excinfo.value)
+        assert mgr.model_path.name in str(excinfo.value)
+        assert str(tmp_path) not in str(excinfo.value)
 
-    def test_existing_model_not_downloaded(self, tmp_path: Path) -> None:
-        mgr = ModelManager(tmp_path, logger, allow_downloads=True)
+    def test_existing_model_without_pin_not_downloaded(self, tmp_path: Path) -> None:
+        mgr = ModelManager(tmp_path, logger, allow_downloads=True, sha256="")
         mgr.model_path.write_bytes(b"\x00" * 10)
         with patch.object(mgr, "_download_model") as mock_download:
             mgr.ensure_model_exists()
         mock_download.assert_not_called()
+
+    def test_corrupt_cached_model_is_rejected(self, tmp_path: Path) -> None:
+        mgr = ModelManager(
+            tmp_path,
+            logger,
+            allow_downloads=False,
+            filename="pinned.onnx",
+            url="https://example.com/pinned.onnx",
+            sha256="0" * 64,
+        )
+        mgr.model_path.write_bytes(b"garbage")
+        with pytest.raises(ModelError, match="failed digest verification"):
+            mgr.ensure_model_exists()
+
+    def test_corrupt_cached_model_is_redownloaded(self, tmp_path: Path) -> None:
+        mgr = ModelManager(
+            tmp_path,
+            logger,
+            allow_downloads=True,
+            filename="pinned.onnx",
+            url="https://example.com/pinned.onnx",
+            sha256="0" * 64,
+        )
+        mgr.model_path.write_bytes(b"garbage")
+        with patch.object(mgr, "_download_model") as mock_download:
+            mgr.ensure_model_exists()
+        mock_download.assert_called_once()
 
     def test_download_failure_cleanup(self, tmp_path: Path) -> None:
         """Mock urlopen to raise → no .tmp files left behind."""
@@ -151,7 +179,7 @@ class TestModelManager:
 
     def test_load_session_success(self, tmp_path: Path) -> None:
         """Session is created on the explicit CPU provider."""
-        mgr = ModelManager(tmp_path, logger)
+        mgr = ModelManager(tmp_path, logger, sha256="")
         mgr.model_path.write_bytes(b"\x00" * 10)
         mock_session = MagicMock()
 
@@ -182,7 +210,7 @@ class TestModelManager:
 
     def test_load_session_failure_raises(self, tmp_path: Path) -> None:
         """A corrupt model file fails fast with ModelError."""
-        mgr = ModelManager(tmp_path, logger)
+        mgr = ModelManager(tmp_path, logger, sha256="")
         mgr.model_path.write_bytes(b"\x00" * 10)
 
         with (
@@ -305,3 +333,35 @@ class TestDigestVerification:
             mgr._download_model()
 
         assert mgr.model_path.read_bytes() == b"weights"
+
+
+def test_unwritable_model_dir_raises_model_error(tmp_path: Path) -> None:
+    from blitzid._models import default_model_dir
+
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    with (
+        patch.dict("os.environ", {"BLITZID_MODELS_DIR": str(blocker / "models")}),
+        pytest.raises(ModelError, match="model directory"),
+    ):
+        default_model_dir()
+
+
+def test_download_size_cap_is_enforced(tmp_path: Path) -> None:
+    mgr = ModelManager(
+        tmp_path,
+        logger,
+        filename="big.onnx",
+        url="https://example.com/big.onnx",
+        sha256="",
+    )
+    with (
+        patch("blitzid._models.MAX_MODEL_BYTES", 4),
+        patch(
+            "blitzid._models.urllib.request.urlopen",
+            return_value=_FakeResponse(b"too-large"),
+        ),
+        pytest.raises(ModelError, match="limit"),
+    ):
+        mgr._download_model()
+    assert not mgr.model_path.exists()

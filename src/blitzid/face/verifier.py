@@ -91,9 +91,9 @@ def pick_face(
     return best
 
 
-def _select_face(faces: list[Face], image_input: ImageInput) -> Face:
+def _select_face(faces: list[Face]) -> Face:
     """Pick the highest-confidence face, failing when none was found."""
-    return pick_face(faces, label=f"image: {image_input}")
+    return pick_face(faces)
 
 
 class FaceVerifier:
@@ -145,7 +145,7 @@ class FaceVerifier:
             )
         except cv2.error as exc:
             raise ModelError(
-                f"Failed to load SFace model {self.model_manager.model_path}: {exc}"
+                f"Failed to load the SFace model ({type(exc).__name__})"
             ) from exc
 
         self.threshold = threshold
@@ -180,7 +180,7 @@ class FaceVerifier:
         img = load_image(image_input, self.logger)
         if face is None:
             faces, _, _ = self.detector.detect_from_array(img)
-            face = _select_face(faces, image_input)
+            face = _select_face(faces)
         return self._embed_face(img, face)
 
     def verify(
@@ -240,8 +240,8 @@ class FaceVerifier:
         """Cosine similarity between two :meth:`embed` outputs.
 
         Raises:
-            FaceVerificationError: If the embeddings differ in length or contain
-                non-finite values.
+            FaceVerificationError: If the embeddings differ in length,
+                contain non-finite values, or have a zero norm.
         """
         if embedding1.shape != embedding2.shape:
             raise FaceVerificationError(
@@ -249,7 +249,11 @@ class FaceVerifier:
             )
         if not np.all(np.isfinite(embedding1)) or not np.all(np.isfinite(embedding2)):
             raise FaceVerificationError("Embeddings must contain only finite values")
-        score = float(np.dot(embedding1, embedding2))
+        norm1 = float(np.linalg.norm(embedding1))
+        norm2 = float(np.linalg.norm(embedding2))
+        if not (np.isfinite(norm1) and np.isfinite(norm2)) or norm1 <= 0 or norm2 <= 0:
+            raise FaceVerificationError("Embeddings must have a finite non-zero norm")
+        score = float(np.dot(embedding1, embedding2) / (norm1 * norm2))
         if not np.isfinite(score):
             raise FaceVerificationError("Embedding similarity must be finite")
         return max(-1.0, min(1.0, score))
@@ -266,11 +270,11 @@ class FaceVerifier:
                 f"expected {len(SFACE_TEMPLATE)}; re-detect with "
                 "detect_face_landmarks"
             )
-        aligned = align_face(img, face.landmarks)
         try:
+            aligned = align_face(img, face.landmarks)
             raw_feature = self._recognizer.feature(aligned)
         except cv2.error as exc:
-            raise ModelError(f"SFace inference failed: {exc}") from exc
+            raise ModelError(f"SFace inference failed ({type(exc).__name__})") from exc
         feature = np.asarray(raw_feature, dtype=np.float32)
         return normalize_embedding(feature)
 

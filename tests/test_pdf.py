@@ -109,3 +109,36 @@ def test_render_rejects_render_budget(pdf_factory: Callable[..., bytes]) -> None
 def test_render_allows_ten_letter_pages(pdf_factory: Callable[..., bytes]) -> None:
     pages = list(iter_pdf_pages(pdf_factory(10, width=612.0, height=792.0)))
     assert len(pages) == 10
+
+
+def _broken_page_tree_pdf() -> bytes:
+    """A PDF whose page tree claims one page but points at a missing kid."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [9 0 R] /Count 1 >>",
+    ]
+    buffer = bytearray(b"%PDF-1.7\n")
+    offsets: list[int] = []
+    for index, obj in enumerate(objects, start=1):
+        offsets.append(len(buffer))
+        buffer += f"{index} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(buffer)
+    buffer += b"xref\n0 3\n0000000000 65535 f \n" + b"".join(
+        f"{offset:010d} 00000 n \n".encode() for offset in offsets
+    )
+    buffer += (
+        b"trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n"
+        + str(xref).encode()
+        + b"\n%%EOF\n"
+    )
+    return bytes(buffer)
+
+
+def test_page_index_failure_is_an_image_error() -> None:
+    with pytest.raises(ImageError, match="unreadable PDF page"):
+        pdf_page_count(_broken_page_tree_pdf())
+
+
+def test_pdf_header_may_be_preceded_by_whitespace() -> None:
+    assert is_pdf_bytes(b"\r\n  %PDF-1.7 body")
+    assert not is_pdf_bytes(b"junk%PDF-1.7 body")

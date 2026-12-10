@@ -6,6 +6,7 @@ All tests are pure-function / fast, no model or GPU required.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -32,15 +33,27 @@ class TestLoadFromArray:
         assert result.dtype == np.uint8
         assert result.shape == (100, 100, 3)
 
-    def test_float32_array_passes(self) -> None:
-        arr = np.zeros((100, 100, 3), dtype=np.float32)
+    def test_float32_array_normalizes_to_uint8(self) -> None:
+        arr = np.full((100, 100, 3), 128.0, dtype=np.float32)
         result = _load_from_array(arr, logger)
-        assert result.dtype == np.float32
+        assert result.dtype == np.uint8
+        assert result[0, 0, 0] == 128
 
-    def test_float64_converts_to_float32(self) -> None:
+    def test_float64_normalizes_to_uint8(self) -> None:
         arr = np.zeros((100, 100, 3), dtype=np.float64)
         result = _load_from_array(arr, logger)
-        assert result.dtype == np.float32
+        assert result.dtype == np.uint8
+
+    def test_unit_interval_float_scales_to_uint8(self) -> None:
+        arr = np.full((10, 10, 3), 0.5, dtype=np.float32)
+        result = _load_from_array(arr, logger)
+        assert result.dtype == np.uint8
+        assert result[0, 0, 0] == 128
+
+    def test_non_finite_float_raises(self) -> None:
+        arr = np.full((10, 10, 3), np.nan, dtype=np.float32)
+        with pytest.raises(ImageError, match="non-finite"):
+            _load_from_array(arr, logger)
 
     def test_unsupported_dtype_raises(self) -> None:
         arr = np.zeros((100, 100, 3), dtype=np.int16)
@@ -194,6 +207,15 @@ class TestLoadFromPil:
         assert len(result.shape) == 3
         assert result.shape[2] == 3
 
+    def test_bilevel_pil_converts_to_bgr(self) -> None:
+        from PIL import Image as PILImage
+
+        from blitzid._image import _load_from_pil
+
+        pil_img = PILImage.new("1", (100, 100), color=1)
+        result = _load_from_pil(pil_img)
+        assert result.shape == (100, 100, 3)
+
     def test_palette_pil_uses_palette_colors(self) -> None:
         from PIL import Image as PILImage
 
@@ -212,3 +234,27 @@ class TestLoadFromPil:
         pil_img = PILImage.new("RGBA", (100, 100), color=(10, 20, 30, 40))
         result = _load_from_pil(pil_img)
         np.testing.assert_array_equal(result[0, 0], [30, 20, 10])
+
+
+class TestEncodedPreflight:
+    def test_oversized_header_is_rejected_before_decode(
+        self, png_header_factory: Callable[[int, int], bytes]
+    ) -> None:
+        from blitzid._image import preflight_encoded_image
+
+        with pytest.raises(ImageError, match="MP"):
+            preflight_encoded_image(png_header_factory(8000, 8000))
+
+    def test_oversized_header_path_is_rejected_before_decode(
+        self, tmp_path: Path, png_header_factory: Callable[[int, int], bytes]
+    ) -> None:
+        path = tmp_path / "bomb.png"
+        path.write_bytes(png_header_factory(8000, 8000))
+        with pytest.raises(ImageError, match="MP"):
+            _load_from_path(path)
+
+    def test_corrupt_encoded_bytes_raise_image_error(self) -> None:
+        from blitzid._image import preflight_encoded_image
+
+        with pytest.raises(ImageError, match="Could not read image"):
+            preflight_encoded_image(b"not an image")

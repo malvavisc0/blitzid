@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import Any
 
 import onnxruntime as ort  # type: ignore[import-untyped]
 from platformdirs import user_cache_dir
@@ -30,6 +31,8 @@ from blitzid.face._yunet import (
 )
 
 _DOWNLOAD_CHUNK_BYTES = 64 * 1024
+#: Hard cap on a downloaded model; model weights are well below this.
+MAX_MODEL_BYTES = 512 * 1024 * 1024
 
 
 def session_options() -> ort.SessionOptions:
@@ -45,7 +48,7 @@ def session_options() -> ort.SessionOptions:
     return options
 
 
-def default_model_dir(subdir: str | None = None) -> Path:
+def default_model_dir(subdir: str | None = None, *, create: bool = True) -> Path:
     """Return the default directory for storing model weights.
 
     Honors ``BLITZID_MODELS_DIR``; otherwise uses
@@ -53,9 +56,11 @@ def default_model_dir(subdir: str | None = None) -> Path:
 
     Args:
         subdir: Optional subdirectory.
+        create: Whether to create the directory. Read-only callers such
+            as ``DocumentCropper.deep_available`` pass False.
 
     Returns:
-        Resolved :class:`~pathlib.Path` that is guaranteed to exist.
+        The :class:`~pathlib.Path`, created when ``create`` is true.
     """
     env_dir = os.environ.get("BLITZID_MODELS_DIR")
     base = Path(env_dir) if env_dir else Path(user_cache_dir("blitzid")) / "models"
@@ -63,7 +68,14 @@ def default_model_dir(subdir: str | None = None) -> Path:
     if subdir:
         base = base / subdir
 
-    base.mkdir(parents=True, exist_ok=True)
+    if not create:
+        return base
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise ModelError(
+            f"Cannot create the model directory ({type(e).__name__})"
+        ) from e
     return base
 
 
@@ -85,7 +97,12 @@ class ModelManager:
         sha256: str | None = None,
     ):
         self.model_dir = Path(model_dir)
-        self.model_dir.mkdir(exist_ok=True, parents=True)
+        try:
+            self.model_dir.mkdir(exist_ok=True, parents=True)
+        except OSError as e:
+            raise ModelError(
+                f"Cannot create the model directory ({type(e).__name__})"
+            ) from e
         self.logger = logger
         self.allow_downloads = allow_downloads
         self.download_timeout = download_timeout
@@ -99,14 +116,37 @@ class ModelManager:
         """Ensure the model file exists, downloading if allowed.
 
         Raises:
-            ModelError: If the model is missing and downloads are disabled.
+            ModelError: If the model is missing or fails digest
+                verification while downloads are disabled, or the
+                download fails.
         """
         if self.model_path.exists():
-            return
+            if not self.sha256:
+                return
+            try:
+                self._verify_digest(self.model_path)
+            except ModelError as e:
+                if not self.allow_downloads:
+                    raise ModelError(
+                        f"Cached model {self.model_path.name} failed digest "
+                        "verification and downloads are disabled"
+                    ) from e
+                self.logger.warning(
+                    "Cached %s failed digest verification; re-downloading",
+                    self.model_path.name,
+                )
+                try:
+                    self.model_path.unlink()
+                except OSError as unlink_error:
+                    raise ModelError(
+                        f"Cannot replace cached model ({type(unlink_error).__name__})"
+                    ) from unlink_error
+            else:
+                return
 
         if not self.allow_downloads:
             raise ModelError(
-                f"Missing model file: {self.model_path}. "
+                f"Missing model file: {self.model_path.name}. "
                 "Downloads are disabled; set allow_downloads=True."
             )
 
@@ -129,7 +169,9 @@ class ModelManager:
                 providers=["CPUExecutionProvider"],
             )
         except Exception as e:
-            raise ModelError(f"Failed to load model {self.model_path.name}: {e}") from e
+            raise ModelError(
+                f"Failed to load model {self.model_path.name} ({type(e).__name__})"
+            ) from e
 
     def _download_model(self) -> None:
         """Download the model file.
@@ -162,13 +204,9 @@ class ModelManager:
                 ) as response,
                 open(tmp_path, "wb") as out_file,
             ):
-                while True:
-                    chunk = response.read(_DOWNLOAD_CHUNK_BYTES)
-                    if not chunk:
-                        break
-                    out_file.write(chunk)
+                self._stream_response(response, out_file, path.name)
 
-            self._verify_digest(tmp_path, url)
+            self._verify_digest(tmp_path)
 
             tmp_path.replace(path)
             self.logger.info(
@@ -177,14 +215,42 @@ class ModelManager:
         except (OSError, ValueError) as e:
             tmp_path.unlink(missing_ok=True)
             raise ModelError(
-                f"Error downloading {path.name} from {url} "
-                f"(timeout={self.download_timeout}s): {e}"
+                f"Error downloading {path.name} "
+                f"(timeout={self.download_timeout}s; {type(e).__name__})"
             ) from e
         except ModelError:
             tmp_path.unlink(missing_ok=True)
             raise
 
-    def _verify_digest(self, tmp_path: Path, url: str) -> None:
+    @staticmethod
+    def _stream_response(response: Any, out_file: Any, name: str) -> None:
+        """Stream a model response to disk under the hard size cap."""
+        headers = getattr(response, "headers", None)
+        declared = headers.get("Content-Length") if headers is not None else None
+        if declared is not None:
+            try:
+                declared_size = int(declared)
+            except ValueError:
+                declared_size = None
+            if declared_size is not None and declared_size > MAX_MODEL_BYTES:
+                raise ModelError(
+                    f"Model download for {name} exceeds the "
+                    f"{MAX_MODEL_BYTES // (1024 * 1024)} MB limit"
+                )
+        written = 0
+        while True:
+            chunk = response.read(_DOWNLOAD_CHUNK_BYTES)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > MAX_MODEL_BYTES:
+                raise ModelError(
+                    f"Model download for {name} exceeds the "
+                    f"{MAX_MODEL_BYTES // (1024 * 1024)} MB limit"
+                )
+            out_file.write(chunk)
+
+    def _verify_digest(self, tmp_path: Path) -> None:
         """Fail when a downloaded file does not match the pinned digest.
 
         An empty ``sha256`` skips the check (custom models without a
@@ -194,12 +260,18 @@ class ModelManager:
             return
 
         digest = hashlib.sha256()
-        with open(tmp_path, "rb") as f:
-            while chunk := f.read(_DOWNLOAD_CHUNK_BYTES):
-                digest.update(chunk)
+        try:
+            with open(tmp_path, "rb") as f:
+                while chunk := f.read(_DOWNLOAD_CHUNK_BYTES):
+                    digest.update(chunk)
+        except OSError as e:
+            raise ModelError(
+                f"Cannot read {tmp_path.name} for digest verification "
+                f"({type(e).__name__})"
+            ) from e
         actual = digest.hexdigest()
         if actual != self.sha256:
             raise ModelError(
                 f"Digest mismatch for {tmp_path.name}: expected "
-                f"{self.sha256}, got {actual} (from {url})"
+                f"{self.sha256}, got {actual}"
             )

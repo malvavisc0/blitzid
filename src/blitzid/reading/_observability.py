@@ -57,7 +57,7 @@ def langfuse_tracing() -> Langfuse | None:
         os.environ.setdefault("OTEL_SERVICE_NAME", "blitzid")
         client = get_client()
     except Exception as e:
-        logger.warning("Langfuse tracing unavailable: %s", e)
+        logger.warning("Langfuse tracing unavailable (%s)", type(e).__name__)
         return None
     atexit.register(_flush, client)
     logger.info(

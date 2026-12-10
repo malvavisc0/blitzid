@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections import OrderedDict
 from dataclasses import dataclass
+from threading import Lock
 
 import cv2
 import numpy as np
@@ -117,26 +118,31 @@ def compute_hash(img: np.ndarray) -> str:
 
 
 class LRUCache:
-    """Minimal LRU cache backed by :class:`~collections.OrderedDict`."""
+    """Thread-safe minimal LRU cache backed by ``OrderedDict``."""
 
     def __init__(self, max_size: int = 100):
         self.max_size = max_size
         self._data: OrderedDict[str, tuple[Face, ...]] = OrderedDict()
+        self._lock = Lock()
 
     def get(self, key: str) -> list[Face] | None:
-        if key not in self._data:
-            return None
-        self._data.move_to_end(key)
-        return list(self._data[key])
+        with self._lock:
+            if key not in self._data:
+                return None
+            self._data.move_to_end(key)
+            return list(self._data[key])
 
     def put(self, key: str, value: list[Face]) -> None:
-        self._data[key] = tuple(value)
-        self._data.move_to_end(key)
-        while len(self._data) > self.max_size:
-            self._data.popitem(last=False)
+        with self._lock:
+            self._data[key] = tuple(value)
+            self._data.move_to_end(key)
+            while len(self._data) > self.max_size:
+                self._data.popitem(last=False)
 
     def clear(self) -> None:
-        self._data.clear()
+        with self._lock:
+            self._data.clear()
 
     def size(self) -> int:
-        return len(self._data)
+        with self._lock:
+            return len(self._data)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import struct
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -89,5 +91,24 @@ def pdf_factory() -> Callable[..., bytes]:
         document.save(buffer)
         document.close()
         return buffer.getvalue()
+
+    return make
+
+
+@pytest.fixture
+def png_header_factory() -> Callable[[int, int], bytes]:
+    """Factory for valid PNGs with only IHDR/IEND (header checks, no pixels)."""
+
+    def make(width: int, height: int) -> bytes:
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(data))
+                + kind
+                + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
 
     return make

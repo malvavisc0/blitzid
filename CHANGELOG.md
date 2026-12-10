@@ -23,6 +23,21 @@ All notable changes to this project will be documented in this file.
   per-minute cap on cache-miss API-key lookups (default 1200), so the
   Postgres-protection dial scales with tenant count instead of living
   in code.
+- Pre-parse request body limits: a middleware rejects bodies whose
+  `Content-Length` exceeds the route's file budget with `413` before
+  Starlette parses the multipart body, and aborts chunked uploads while
+  they stream — a client can no longer spool unlimited multipart data
+  to temp files. New knobs: `BLITZID_API_MAX_INGEST_CONCURRENCY`
+  (default 2) bounds simultaneous upload reads/decodes/crops per
+  process, and `BLITZID_API_JOB_TIMEOUT_SECONDS` (default 300) gives
+  each analysis job a wall-clock budget checked between sections and
+  PDF pages; an expired budget fails the job with `analysis deadline
+  exceeded` instead of an opaque internal error.
+- Encoded images (file paths and upload bytes) are dimension-checked
+  from their headers before a decoder allocates pixels, with a 40 MP
+  decoded-pixel budget; a small compressed image can no longer force a
+  large decoded allocation. Pillow is now a core dependency for this
+  header check (still lazy-imported).
 
 ### Changed
 
@@ -50,6 +65,28 @@ All notable changes to this project will be documented in this file.
   persisted month count instead of overwriting it, so a concurrent
   first request stays counted (the month total is approximate ±1 at
   that seam, as before).
+- `FaceVerifier.similarity` computes true cosine similarity (dot
+  product over the embeddings' L2 norms) instead of assuming
+  pre-normalized vectors; a zero-norm embedding now fails closed with
+  `FaceVerificationError`.
+- `BarcodeReader.read` decodes only PDF417 symbologies: other barcodes
+  (for example a QR code carrying AAMVA text) are ignored instead of
+  parsed, and cached model weights are digest-verified on use and
+  re-downloaded when corrupt (a corrupt cache previously loaded
+  silently).
+- Float image arrays (`float32`/`float64`) are normalized to `uint8` on
+  load — `[0, 1]`-ranged arrays are scaled to `[0, 255]`, others are
+  taken as `[0, 255]` — and arrays with non-finite values are rejected.
+- Crop and face-crop JPEG responses (`/v1/crop`, verify, liveness, and
+  analyze face sections) are downscaled so their longest side is at
+  most 2400 px; full-resolution 40 MP crops produced multi-megabyte
+  base64 fields that QC does not need.
+- Error and log hygiene: package errors no longer echo raw OCR text,
+  AAMVA element lines, MRZ field values, or user file paths (exception
+  categories or field names are reported instead), MRZ name fields
+  reject digits that are not a known OCR confusion, and the MRZ
+  parser's candidate set and error message are bounded against
+  OCR-line floods.
 
 ### Fixed
 
@@ -60,6 +97,22 @@ All notable changes to this project will be documented in this file.
   normal in-flight event delivery at the period boundary, and the
   dashboard and API enforce the same rule (contract-tested). An
   unknown period end still leaves the status and grace rules in charge.
+- The document cropper fails closed when the classical quad fails the
+  aspect gate and no DocAligner fallback is available: the request
+  returns no crop (verdict `reject`) instead of an already-implausible
+  warp. DocAligner corner output is validated (shape, finiteness)
+  before use, and detection-side OpenCV passes run on a bounded
+  1600 px work copy so a 40 MP input cannot balloon memory or runtime.
+- Liveness (`verify_action`) rejects unknown actions and degenerate
+  landmark geometry (coincident eyes, non-finite measurements,
+  zero-height boxes) instead of computing meaningless evidence, and
+  the face-detection LRU cache is thread-safe under concurrent
+  `get`/`put`/`clear`.
+- Model outputs are validated before use: YuNet rows (finiteness,
+  confidence range), FairFace/MiniFASNet logits, OCR confidences, and
+  SFace alignment points raise specific `ModelError` /
+  `FaceVerificationError` failures instead of propagating garbage
+  (NaN boxes, out-of-range scores) into verification decisions.
 
 ## [0.5.1] - 2026-12-09
 

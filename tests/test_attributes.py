@@ -119,3 +119,12 @@ class TestReader:
                 np.zeros((100, 100, 3), dtype=np.uint8),
                 [face],
             )
+
+
+def test_softmax_rejects_non_finite_logits() -> None:
+    from blitzid.face._attributes import _softmax
+
+    with pytest.raises(ModelError, match="non-finite"):
+        _softmax(np.array([1.0, np.nan, 2.0]))
+    with pytest.raises(ModelError, match="non-finite"):
+        _softmax(np.array([]))

@@ -8,6 +8,7 @@ RapidOCR is a required dependency of blitzid.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -71,8 +72,15 @@ def _to_ocr_texts(
             OCRText(bbox=_polygon_to_xywh(box), text=text, confidence=float(score))
             for box, text, score in zip(boxes, txts, scores, strict=True)
         ]
-    except ValueError as e:
-        raise ModelError(f"RapidOCR returned mismatched pipeline lengths: {e}") from e
+    except (ValueError, TypeError, IndexError) as e:
+        raise ModelError(
+            f"RapidOCR returned mismatched pipeline lengths ({type(e).__name__})"
+        ) from e
+    if any(
+        not math.isfinite(record.confidence) or not 0.0 <= record.confidence <= 1.0
+        for record in records
+    ):
+        raise ModelError("RapidOCR produced an invalid confidence score")
     return sorted(records, key=lambda record: record.confidence, reverse=True)
 
 
@@ -128,7 +136,9 @@ class RapidOCRReader:
         try:
             result = self.engine(img)
         except Exception as exc:
-            raise ModelError(f"RapidOCR inference failed: {exc}") from exc
+            raise ModelError(
+                f"RapidOCR inference failed ({type(exc).__name__})"
+            ) from exc
         if not isinstance(result, RapidOCROutput):
             raise ModelError(
                 f"RapidOCR returned a {type(result).__name__} (partial "
@@ -152,4 +162,6 @@ class RapidOCRReader:
         try:
             return RapidOCR(params={"Global.model_root_dir": str(self.model_dir)})
         except Exception as e:
-            raise ModelError(f"Failed to initialize RapidOCR: {e}") from e
+            raise ModelError(
+                f"Failed to initialize RapidOCR ({type(e).__name__})"
+            ) from e

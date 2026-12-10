@@ -22,6 +22,8 @@ class ApiConfig:
     max_queued: int
     max_concurrent: int
     lease_seconds: int
+    max_ingest_concurrency: int = 2
+    job_timeout_seconds: int = 300
     saas_database_url: str = ""
     auth_required: bool = False
     crop_allow_downloads: bool = False
@@ -46,6 +48,14 @@ class ApiConfig:
             max_queued=int(os.environ.get("BLITZID_API_MAX_QUEUED_JOBS", "50")),
             max_concurrent=int(os.environ.get("BLITZID_API_MAX_CONCURRENT_JOBS", "2")),
             lease_seconds=int(os.environ.get("BLITZID_API_JOB_LEASE_SECONDS", "120")),
+            max_ingest_concurrency=max(
+                1,
+                int(os.environ.get("BLITZID_API_MAX_INGEST_CONCURRENCY", "2")),
+            ),
+            job_timeout_seconds=max(
+                1,
+                int(os.environ.get("BLITZID_API_JOB_TIMEOUT_SECONDS", "300")),
+            ),
             saas_database_url=os.environ.get("BLITZID_SAAS_DATABASE_URL", ""),
             auth_required=os.environ.get("BLITZID_API_AUTH_REQUIRED", "0").lower()
             in {"1", "true", "yes", "on"},

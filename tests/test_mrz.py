@@ -349,7 +349,7 @@ class TestParse:
     def test_bad_sex_raises(self, template: list[str], index: int) -> None:
         bad = template.copy()
         bad[1] = bad[1][:index] + "2" + bad[1][index + 1 :]
-        with pytest.raises(MRZError, match="invalid sex character: 'Z'"):
+        with pytest.raises(MRZError, match="invalid sex character"):
             _parse(bad)
 
     def test_ocr_digit_in_issuer_fixed(self) -> None:
@@ -515,3 +515,43 @@ class TestPrintedLines:
     def test_keeps_incomplete_mrz_candidate(self) -> None:
         line = self._line("I<NLDSPECI20142999999990<<<<<8")
         assert printed_lines([line]) == [line]
+
+
+class TestAdversarialInputs:
+    def _line(self, text: str, y: int) -> OCRText:
+        return OCRText(bbox=(0, y, 300, 10), text=text, confidence=0.9)
+
+    def test_candidate_count_is_bounded(self) -> None:
+        from blitzid.reading.mrz import MAX_MRZ_CANDIDATE_LINES, _select_mrz_lines
+
+        texts = [self._line("A" * 30, y * 10) for y in range(500)]
+        candidates = list(_select_mrz_lines(texts))
+        maximum = (
+            MAX_MRZ_CANDIDATE_LINES
+            * (MAX_MRZ_CANDIDATE_LINES - 1)
+            * (MAX_MRZ_CANDIDATE_LINES - 2)
+            // 6
+        )
+        assert len(candidates) <= maximum
+
+    def test_error_message_is_bounded_and_sanitized(self) -> None:
+        from blitzid.reading.mrz import _read_mrz
+
+        # A date-shaped value that would previously be echoed in the error.
+        texts = [self._line("A" * 30, y * 10) for y in range(500)]
+        with pytest.raises(MRZError) as excinfo:
+            _read_mrz(texts)
+        message = str(excinfo.value)
+        assert len(message) < 2000
+        assert "AAAAAA" not in message
+        assert "more candidate(s) failed" in message
+
+    def test_unmapped_digit_in_name_is_rejected(self) -> None:
+        bad = [TD3[0].replace("ERIKSSON", "ER4KSSON"), TD3[1]]
+        with pytest.raises(MRZError, match="TD3 name"):
+            _parse(bad)
+
+
+class TestNameValidation:
+    def test_name_validation_accepts_internal_fillers(self) -> None:
+        assert _parse(TD3).given_names == "ANNA MARIA"

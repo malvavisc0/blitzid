@@ -53,12 +53,17 @@ def similarity_transform(
 
     Returns:
         2x3 affine matrix mapping *src* onto *dst*.
+
+    Raises:
+        FaceVerificationError: If the point sets are malformed, contain
+            non-finite values, or have zero spread.
     """
-    num, dim = src.shape
-    src_center = src.mean(axis=0)
-    dst_center = dst.mean(axis=0)
-    src_d = src - src_center
-    dst_d = dst - dst_center
+    src_points, dst_points = _validate_alignment_points(src, dst)
+    num, dim = src_points.shape
+    src_center = src_points.mean(axis=0)
+    dst_center = dst_points.mean(axis=0)
+    src_d = src_points - src_center
+    dst_d = dst_points - dst_center
 
     cross = dst_d.T @ src_d / num
     signs = np.ones(dim)
@@ -67,12 +72,34 @@ def similarity_transform(
     rotation = u @ np.diag(signs) @ vt
 
     var_src = (src_d**2).sum() / num
+    if not np.isfinite(var_src) or var_src <= 1e-12:
+        raise FaceVerificationError("Alignment points have no spatial spread")
     scale = s @ signs / var_src
 
     matrix = np.eye(dim + 1, dtype=np.float64)
     matrix[:dim, :dim] = scale * rotation
     matrix[:dim, dim] = dst_center - matrix[:dim, :dim] @ src_center
+    if not np.all(np.isfinite(matrix)):
+        raise FaceVerificationError("Alignment transform was not finite")
     return matrix[:dim]
+
+
+def _validate_alignment_points(
+    src: NDArray[np.floating], dst: NDArray[np.floating]
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Validate matching finite ``(N, 2)`` point sets."""
+    src_array = np.asarray(src, dtype=np.float64)
+    dst_array = np.asarray(dst, dtype=np.float64)
+    if (
+        src_array.ndim != 2
+        or src_array.shape[1] != 2
+        or src_array.shape != dst_array.shape
+        or src_array.shape[0] < 2
+    ):
+        raise FaceVerificationError("Alignment points must be matching (N, 2) arrays")
+    if not np.all(np.isfinite(src_array)) or not np.all(np.isfinite(dst_array)):
+        raise FaceVerificationError("Alignment points must contain only finite values")
+    return src_array, dst_array
 
 
 def align_face(
@@ -90,13 +117,19 @@ def align_face(
 
     Raises:
         FaceVerificationError: If the landmark count does not match the
-            five-point template.
+            five-point template, the landmarks are not finite
+            ``(x, y)`` points, or the image is not a non-empty BGR
+            array.
     """
     if len(landmarks) != len(SFACE_TEMPLATE):
         raise FaceVerificationError(
             f"Expected {len(SFACE_TEMPLATE)} landmarks, got {len(landmarks)}"
         )
+    if img.size == 0 or img.ndim != 3:
+        raise FaceVerificationError("Face image must be a non-empty BGR array")
     src = np.asarray(landmarks, dtype=np.float32)
+    if src.shape != (len(SFACE_TEMPLATE), 2) or not np.all(np.isfinite(src)):
+        raise FaceVerificationError("Face landmarks must be finite (N, 2) points")
     matrix = similarity_transform(src, SFACE_TEMPLATE)
     aligned = cv2.warpAffine(
         img,

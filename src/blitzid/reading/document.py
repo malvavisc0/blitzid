@@ -51,7 +51,7 @@ import numpy as np
 
 from blitzid._image import ImageInput, load_image
 from blitzid._models import default_model_dir
-from blitzid.exceptions import BlitzIDError
+from blitzid.exceptions import BlitzIDError, ModelError
 from blitzid.reading._docaligner import (
     DOCALIGNER_MODEL_FILENAME,
     CornerPoints,
@@ -93,6 +93,8 @@ EDGE_SUPPORT_MIN_FRACTION = 0.5
 EDGE_SUPPORT_MAX_DIST_FRACTION = 0.02
 EDGE_SUPPORT_MIN_DIST_PX = 2.0
 EDGE_SUPPORT_SAMPLES = 32
+DETECTION_MAX_SIDE = 1600
+MAX_CONTOUR_CANDIDATES = 20_000
 
 _SIDES = frozenset({"front", "back", "unknown"})
 _APPROX_EPSILONS = (0.02, 0.04, 0.08)
@@ -198,19 +200,49 @@ def _edge_support(dist: np.ndarray, quad: tuple[tuple[int, int], ...]) -> bool:
     return hits >= EDGE_SUPPORT_MIN_FRACTION * EDGE_SUPPORT_SAMPLES * 4
 
 
+def _bounded_work_copy(img: np.ndarray) -> tuple[np.ndarray, float]:
+    """Return *img* downscaled to ``DETECTION_MAX_SIDE`` and the factor.
+
+    Detection-side OpenCV passes (Canny, distance transform,
+    contrast) then allocate at the bounded size instead of the 40 MP
+    input size. The factor is 1.0 when no downscale is needed.
+    """
+    height, width = img.shape[:2]
+    scale = min(1.0, DETECTION_MAX_SIDE / float(max(height, width)))
+    if scale >= 1.0:
+        return img, 1.0
+    work = cv2.resize(
+        img,
+        (max(1, round(width * scale)), max(1, round(height * scale))),
+        interpolation=cv2.INTER_AREA,
+    )
+    return work, scale
+
+
 def _detect_document_quad(img: np.ndarray) -> tuple[tuple[int, int], ...] | None:
     """Find the largest plausible document quad, or None.
+
+    Detection runs on a bounded copy (``DETECTION_MAX_SIDE``) so Canny
+    and the float32 distance transform cannot allocate at the full
+    40 MP input size. Contours above ``MAX_CONTOUR_CANDIDATES`` fail
+    closed instead of turning a noisy image into minutes of Python
+    contour work.
 
     Plausible: convex, covering at least
     :data:`MIN_DOCUMENT_AREA_FRACTION` of the image area, and with
     edge support along its boundary.
     """
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    height, width = img.shape[:2]
+    work, scale = _bounded_work_copy(img)
+    work_h, work_w = work.shape[:2]
+    gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
     edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 50, 150)
     dist = cv2.distanceTransform((edges == 0).astype(np.uint8), cv2.DIST_L2, 5)
     contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    if len(contours) > MAX_CONTOUR_CANDIDATES:
+        return None
 
-    min_area = MIN_DOCUMENT_AREA_FRACTION * float(img.shape[0] * img.shape[1])
+    min_area = MIN_DOCUMENT_AREA_FRACTION * float(work_h * work_w)
     best: tuple[tuple[int, int], ...] | None = None
     best_area = min_area
     for contour in contours:
@@ -220,7 +252,15 @@ def _detect_document_quad(img: np.ndarray) -> tuple[tuple[int, int], ...] | None
         area = _quad_area(quad)
         if area >= best_area and _edge_support(dist, quad):
             best, best_area = quad, area
-    return best
+    if best is None or scale >= 1.0:
+        return best
+    return tuple(
+        (
+            max(0, min(round(x / scale), width - 1)),
+            max(0, min(round(y / scale), height - 1)),
+        )
+        for x, y in best
+    )
 
 
 def _quad_dimensions(quad: tuple[tuple[int, int], ...]) -> tuple[int, int]:
@@ -276,7 +316,8 @@ def _check_quad_aspect(quad: tuple[tuple[int, int], ...]) -> CheckResult:
 
 def _has_document_evidence(img: np.ndarray) -> bool:
     """Cheap contrast gate before loading the DocAligner fallback."""
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    work, _scale = _bounded_work_copy(img)
+    gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
     return float(gray.std()) >= MIN_CROP_EVIDENCE_STD
 
 
@@ -458,7 +499,7 @@ class DocumentCropper:
         """Whether the DocAligner fallback is ready without loading it."""
         if not self._deep_fallback or self._deep_detector is not None:
             return True
-        model_dir = self._model_dir or default_model_dir()
+        model_dir = self._model_dir or default_model_dir(create=False)
         return (model_dir / DOCALIGNER_MODEL_FILENAME).exists()
 
     def _locate_document(
@@ -473,8 +514,8 @@ class DocumentCropper:
             if deep is not None:
                 self.logger.info("Document quad found by DocAligner")
                 return deep
-        if quad is not None:
-            return quad, _warp_quad(img, quad)
+        # A classical quad that failed the aspect gate is not a document;
+        # return nothing rather than a crop already known to be implausible.
         return None, None
 
     def _deep_quad(
@@ -486,9 +527,14 @@ class DocumentCropper:
         :attr:`QualityReport.quad` contract before gates and warping.
         """
         points = self._get_deep_detector().detect(img)
-        if points is None or len(points) != 4:
+        if points is None:
             return None
-        ordered = _order_corners(np.asarray(points, dtype=np.float32))
+        points_array = np.asarray(points, dtype=np.float64)
+        if points_array.shape != (4, 2):
+            return None
+        if not np.all(np.isfinite(points_array)):
+            raise ModelError("DocAligner returned non-finite corner points")
+        ordered = _order_corners(points_array)
         if len(set(ordered)) != 4:
             return None
         contour = np.asarray(ordered, dtype=np.int32).reshape(-1, 1, 2)
@@ -502,7 +548,9 @@ class DocumentCropper:
         try:
             crop = _warp_quad(img, ordered)
         except cv2.error as exc:
-            self.logger.warning("DocAligner quad could not be warped: %s", exc)
+            self.logger.warning(
+                "DocAligner quad could not be warped (%s)", type(exc).__name__
+            )
             return None
         return ordered, crop
 

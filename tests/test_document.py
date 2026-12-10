@@ -381,3 +381,40 @@ class TestSpecimenFixture:
         assert crop is not None
         assert report.quad is not None and len(report.quad) == 4
         assert report.checks["document_found"] == "pass"
+
+
+class TestFailClosedGates:
+    def test_aspect_failing_quad_without_deep_fallback_returns_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        wide = ((100, 100), (500, 100), (500, 200), (100, 200))
+        monkeypatch.setattr(
+            "blitzid.reading.document._detect_document_quad",
+            lambda _img: wide,
+        )
+        img = np.zeros((600, 600, 3), dtype=np.uint8)
+        crop, report = DocumentCropper(deep_fallback=False, log_level=50).crop(
+            img, "back"
+        )
+        assert crop is None
+        assert report.verdict == "reject"
+
+    def test_non_finite_deep_corners_raise_model_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        detector = _StubCornerDetector(
+            [(np.nan, 10.0), (100.0, 10.0), (100.0, 100.0), (10.0, 100.0)]
+        )
+        monkeypatch.setattr(
+            "blitzid.reading.document._has_document_evidence", lambda _img: True
+        )
+        img = np.full((600, 800, 3), 128, dtype=np.uint8)
+        with pytest.raises(ModelError, match="non-finite"):
+            DocumentCropper(deep_detector=detector, log_level=50).crop(img, "back")
+
+
+def test_float32_image_is_normalized_before_document_ops() -> None:
+    img = np.full((820, 1240, 3), 128.0, dtype=np.float32)
+    crop, report = DocumentCropper(deep_fallback=False, log_level=50).crop(img, "back")
+    assert crop is None
+    assert report.verdict == "reject"

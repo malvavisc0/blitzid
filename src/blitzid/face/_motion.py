@@ -77,14 +77,26 @@ def verify_action(action: LivenessAction, faces: Sequence[Face]) -> MotionEviden
         The measurements and whether they prove the action.
 
     Raises:
-        BlitzIDError: If *faces* does not hold exactly three faces.
+        BlitzIDError: If *faces* does not hold exactly three faces,
+            *action* is not a known action, or a face's geometry is too
+            degenerate for scale-independent measurement.
     """
     if len(faces) != 3:
         raise BlitzIDError(f"verify_action needs exactly three faces, got {len(faces)}")
+    if action not in LIVENESS_ACTIONS:
+        raise BlitzIDError("unknown liveness action")
+    for face in faces:
+        _validate_geometry(face)
     first, _, last = faces[0], faces[1], faces[2]
     nose_shift = abs(_nose_t(last) - _nose_t(first))
-    mouth_change = _mouth_ratio(last) / _mouth_ratio(first) - 1.0
+    first_mouth = _mouth_ratio(first)
+    if first_mouth <= 0.0:
+        raise BlitzIDError("first frame has a degenerate mouth geometry")
+    mouth_change = _mouth_ratio(last) / first_mouth - 1.0
     size_ratio = float(last.bbox[3]) / float(first.bbox[3])
+    measurements = (nose_shift, mouth_change, size_ratio)
+    if not all(math.isfinite(value) for value in measurements):
+        raise BlitzIDError("liveness measurements were not finite")
     if action == "turn_head":
         verified = nose_shift >= _TURN_MIN
     elif action == "smile":
@@ -97,6 +109,21 @@ def verify_action(action: LivenessAction, faces: Sequence[Face]) -> MotionEviden
         mouth_ratio_change=round(mouth_change, 4),
         size_ratio=round(size_ratio, 4),
     )
+
+
+def _validate_geometry(face: Face) -> None:
+    """Reject faces whose landmarks cannot yield scale-independent motion."""
+    if len(face.landmarks) != 5:
+        raise BlitzIDError(
+            f"liveness requires five landmarks per face, got {len(face.landmarks)}"
+        )
+    if face.bbox[3] <= 0:
+        raise BlitzIDError("liveness requires a positive face height")
+    for x, y in face.landmarks:
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise BlitzIDError("liveness landmarks contain non-finite values")
+    if _eye_gap(face) <= 1e-6:
+        raise BlitzIDError("liveness eye landmarks are coincident")
 
 
 def _eye_gap(face: Face) -> float:

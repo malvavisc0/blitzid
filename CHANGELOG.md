@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-10
+
 ### Added
 
 - New public API symbols, all exported from the package root:
